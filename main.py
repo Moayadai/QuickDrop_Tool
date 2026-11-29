@@ -1,10 +1,18 @@
-import atexit
 import os
 import sys
+
+# Lock Threading Env Vars at the VERY TOP (Before ANY other imports) to prevent TBB/Numba/OpenMP fork SIGTRAP crashes
+os.environ["TBB_NUM_THREADS"] = "1"
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+os.environ["NUMBA_DISABLE_JIT"] = "1"
 
 # Force X11 compatibility on Linux to bypass Wayland capture block and guarantee StaysOnTop & cursor tracking
 if sys.platform.startswith('linux'):
     os.environ["QT_QPA_PLATFORM"] = "xcb"
+
+import atexit
 
 import ast
 import http.server
@@ -70,6 +78,7 @@ from PyQt6.QtCore import (
     QObject,
     QPoint,
     QPointF,
+    QProcess,
     QRectF,
     Qt,
     QThread,
@@ -1805,20 +1814,61 @@ CropPreviewWidget = InteractiveCropLabel
 
 def get_video_duration(file_path: str) -> float:
     """Probes video duration in seconds using ffprobe."""
+    if not file_path:
+        return 0.0
+    if file_path.startswith("file://") or file_path.startswith("file:"):
+        local_p = QUrl(file_path).toLocalFile()
+        if local_p:
+            file_path = local_p
     try:
         cmd = [
             "ffprobe",
             "-v", "error",
-            "-show_entries", "format=duration",
+            "-show_entries", "format=duration:stream=duration",
             "-of", "default=noprint_wrappers=1:nokey=1",
             file_path
         ]
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
         if res.returncode == 0 and res.stdout.strip():
-            return float(res.stdout.strip())
+            for line in res.stdout.strip().splitlines():
+                val = line.strip()
+                if val and val != "N/A":
+                    try:
+                        dur = float(val)
+                        if dur > 0:
+                            return dur
+                    except ValueError:
+                        continue
     except Exception as e:
         print(f"[QuickDrop] ffprobe duration error for '{file_path}': {e}")
     return 0.0
+
+
+def get_video_dimensions(file_path: str) -> tuple[int, int]:
+    """Probes video natural width and height in pixels using ffprobe."""
+    if not file_path:
+        return (0, 0)
+    if file_path.startswith("file://") or file_path.startswith("file:"):
+        local_p = QUrl(file_path).toLocalFile()
+        if local_p:
+            file_path = local_p
+    try:
+        cmd = [
+            "ffprobe",
+            "-v", "error",
+            "-select_streams", "v:0",
+            "-show_entries", "stream=width,height",
+            "-of", "csv=s=x:p=0",
+            file_path
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+        if res.returncode == 0 and res.stdout.strip():
+            parts = res.stdout.strip().splitlines()[0].split("x")
+            if len(parts) == 2:
+                return (int(parts[0]), int(parts[1]))
+    except Exception as e:
+        print(f"[QuickDrop] ffprobe dimension error for '{file_path}': {e}")
+    return (0, 0)
 
 
 def format_seconds_to_hhmmss(seconds: float) -> str:
@@ -1831,6 +1881,24 @@ def format_seconds_to_hhmmss(seconds: float) -> str:
         return f"{hrs:02d}:{mins:02d}:{secs:02d}"
     except Exception:
         return "00:00:00"
+
+
+def parse_time_to_seconds(time_val) -> float:
+    """Parses HH:MM:SS, MM:SS, or numeric seconds string into float seconds."""
+    if isinstance(time_val, (int, float)):
+        return max(0.0, float(time_val))
+    if not time_val:
+        return 0.0
+    s = str(time_val).strip()
+    parts = s.split(":")
+    try:
+        if len(parts) == 3:
+            return max(0.0, float(parts[0]) * 3600 + float(parts[1]) * 60 + float(parts[2]))
+        elif len(parts) == 2:
+            return max(0.0, float(parts[0]) * 60 + float(parts[1]))
+        return max(0.0, float(s))
+    except (ValueError, TypeError):
+        return 0.0
 
 
 class CropDialog(QDialog):
@@ -1846,6 +1914,10 @@ class CropDialog(QDialog):
         """
         if not path or not isinstance(path, str):
             return "unsupported"
+        if path.startswith("file://") or path.startswith("file:"):
+            local_p = QUrl(path).toLocalFile()
+            if local_p:
+                path = local_p
         ext = os.path.splitext(path)[1].lower()
         mime, _ = mimetypes.guess_type(path)
         mime = (mime or "").lower()
@@ -1878,9 +1950,14 @@ class CropDialog(QDialog):
         - If crop_box is provided (x, y, width, height) with width > 0 and height > 0:
             ffmpeg -y -ss [start_time] -to [end_time] -i [input] -vf "crop=[width]:[height]:[x]:[y]" -c:v libx264 -crf 23 -c:a aac [output]
         - If crop_box is None (visual crop toggle-off):
-            ffmpeg -y -ss [start_time] -to [end_time] -i [input] -c copy [output]
+            ffmpeg -y -ss [start_time] -to [end_time] -i [input] -c copy -avoid_negative_ts make_zero [output]
         Uses get_unique_filename so files like video_cropped_1.mp4 are saved uniquely without overwriting.
         """
+        if input_path.startswith("file://") or input_path.startswith("file:"):
+            local_p = QUrl(input_path).toLocalFile()
+            if local_p:
+                input_path = local_p
+
         if not os.path.exists(input_path):
             raise FileNotFoundError(f"Input video file not found: {input_path}")
 
@@ -1892,11 +1969,18 @@ class CropDialog(QDialog):
                 target_initial = os.path.join(dir_name, f"{base_name}_cropped_1{ext}")
             output_path = get_unique_filename(target_initial)
 
-        start_str = str(start_time).strip() or "00:00:00"
-        end_str = str(end_time).strip()
-        if not end_str:
-            dur = get_video_duration(input_path)
-            end_str = format_seconds_to_hhmmss(dur) if dur > 0 else "00:00:10"
+        start_secs = parse_time_to_seconds(start_time)
+        end_secs = parse_time_to_seconds(end_time)
+
+        dur = get_video_duration(input_path)
+        if end_secs <= start_secs or not str(end_time).strip() or str(end_time).strip() == "00:00:00":
+            if dur > start_secs:
+                end_secs = dur
+            else:
+                end_secs = start_secs + 10.0
+
+        start_str = format_seconds_to_hhmmss(start_secs)
+        end_str = format_seconds_to_hhmmss(end_secs)
 
         has_crop = False
         crop_filter = ""
@@ -1945,11 +2029,41 @@ class CropDialog(QDialog):
                 input_path,
                 "-c",
                 "copy",
+                "-avoid_negative_ts",
+                "make_zero",
                 output_path,
             ]
 
         print(f"[QuickDrop DEBUG] FFMPEG VIDEO STUDIO COMMAND: {' '.join(cmd)}")
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        env = os.environ.copy()
+        env["OMP_NUM_THREADS"] = "1"
+        env["OPENBLAS_NUM_THREADS"] = "1"
+        env["MKL_NUM_THREADS"] = "1"
+        env["NUMBA_DISABLE_JIT"] = "1"
+
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        if result.returncode != 0 and not has_crop:
+            # Fallback to re-encoding if stream copy fails
+            print(f"[QuickDrop] Stream copy failed, falling back to re-encoding: {result.stderr.strip()[:200]}")
+            cmd_fallback = [
+                "ffmpeg",
+                "-y",
+                "-ss",
+                start_str,
+                "-to",
+                end_str,
+                "-i",
+                input_path,
+                "-c:v",
+                "libx264",
+                "-crf",
+                "23",
+                "-c:a",
+                "aac",
+                output_path,
+            ]
+            result = subprocess.run(cmd_fallback, capture_output=True, text=True, env=env)
+
         if result.returncode != 0:
             print(f"[QuickDrop DEBUG] FFMPEG ERROR:\n{result.stderr}")
             if os.path.exists(output_path):
@@ -1957,8 +2071,11 @@ class CropDialog(QDialog):
                     os.remove(output_path)
                 except OSError:
                     pass
-            err_line = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "Unknown error"
-            raise RuntimeError(f"FFmpeg processing failed: {err_line}")
+            err_lines = [l.strip() for l in result.stderr.strip().splitlines() if l.strip()]
+            err_detail = err_lines[-1] if err_lines else "FFmpeg execution failed."
+            if "Conversion failed" in err_detail and len(err_lines) > 1:
+                err_detail = f"{err_lines[-2]} ({err_detail})"
+            raise RuntimeError(f"FFmpeg processing failed: {err_detail}")
 
         if not os.path.exists(output_path) or os.path.getsize(output_path) == 0:
             if os.path.exists(output_path):
@@ -8571,6 +8688,7 @@ class ZoomLockedWebEngineView(QWebEngineView):
         self._drag_start_pos = None
         self._press_global_pos = None
         self._is_dragging_window = False
+        self._modal_open = False
 
     def event(self, e) -> bool:  # noqa: N802
         if e.type() == QEvent.Type.NativeGesture or e.type() == QEvent.Type.Gesture:
@@ -8587,6 +8705,12 @@ class ZoomLockedWebEngineView(QWebEngineView):
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         """Record drag start position and pass event to super() so regular web clicks still work."""
+        if getattr(self, "_modal_open", False) or getattr(self.window(), "_modal_open", False):
+            self._drag_start_pos = None
+            self._is_dragging_window = False
+            super().mousePressEvent(event)
+            return
+
         if event.button() == Qt.MouseButton.LeftButton:
             self._drag_start_pos = (
                 event.globalPosition().toPoint() - self.window().frameGeometry().topLeft()
@@ -8597,6 +8721,12 @@ class ZoomLockedWebEngineView(QWebEngineView):
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         """Move top-level parent window on drag and pass event to super() for web interactions."""
+        if getattr(self, "_modal_open", False) or getattr(self.window(), "_modal_open", False):
+            self._drag_start_pos = None
+            self._is_dragging_window = False
+            super().mouseMoveEvent(event)
+            return
+
         if (
             event.buttons() == Qt.MouseButton.LeftButton
             and self._drag_start_pos is not None
@@ -8704,6 +8834,25 @@ class QuickDropBridge(QObject):
         super().__init__()
         self.window = main_window
         self._last_trigger_time = 0.0
+        self._preview_proxies: dict[str, str] = {}
+        self._active_proxy_processes: dict[str, QProcess] = {}
+        import atexit
+        atexit.register(self.cleanup_preview_proxy)
+
+    @QtCore.pyqtSlot(bool)
+    def setModalOpen(self, open_state: bool) -> None:
+        """Sets modal open state on main window to disable/enable window dragging."""
+        self.set_modal_open(open_state)
+
+    @QtCore.pyqtSlot(bool)
+    def set_modal_open(self, open_state: bool) -> None:
+        """Sets modal open state on main window to disable/enable window dragging."""
+        if self.window:
+            self.window._modal_open = bool(open_state)
+            if open_state:
+                self.window._drag_start_pos = None
+                self.window._is_dragging_window = False
+            print(f"[QuickDrop] set_modal_open: {open_state}")
 
     @QtCore.pyqtSlot(bool)
     def toggle_float_on_top(self, enable: bool):
@@ -8733,10 +8882,24 @@ class QuickDropBridge(QObject):
 
     @QtCore.pyqtSlot()
     def start_drag(self):
+        if getattr(self.window, "_modal_open", False):
+            return
+        if hasattr(self.window, "window") and callable(self.window.window):
+            if getattr(self.window.window(), "_modal_open", False):
+                return
         self.drag_offset = self.window.pos() - QCursor.pos()
 
     @QtCore.pyqtSlot()
     def do_drag(self):
+        if getattr(self.window, "_modal_open", False):
+            if hasattr(self, 'drag_offset'):
+                delattr(self, 'drag_offset')
+            return
+        if hasattr(self.window, "window") and callable(self.window.window):
+            if getattr(self.window.window(), "_modal_open", False):
+                if hasattr(self, 'drag_offset'):
+                    delattr(self, 'drag_offset')
+                return
         if hasattr(self, 'drag_offset'):
             self.window.move(QCursor.pos() + self.drag_offset)
 
@@ -8748,6 +8911,7 @@ class QuickDropBridge(QObject):
     @QtCore.pyqtSlot()
     def close_app(self) -> None:
         print("DEBUG: close_app called")
+        self.cleanup_preview_proxy()
         if hasattr(self.window, "keep_awake_manager"):
             self.window.keep_awake_manager.stop()
         if hasattr(self.window, "_stop_hotkey_listener"):
@@ -8837,6 +9001,10 @@ class QuickDropBridge(QObject):
         crop_enabled: bool = False
     ) -> str:
         """Processes video trim and spatial crop together via bridge."""
+        if file_path.startswith("file://") or file_path.startswith("file:"):
+            local_p = QUrl(file_path).toLocalFile()
+            if local_p:
+                file_path = local_p
         crop_box = (x, y, width, height) if crop_enabled and width > 0 and height > 0 else None
         return self._execute_video_pipeline(file_path, start_time, end_time, crop_box)
 
@@ -8845,6 +9013,10 @@ class QuickDropBridge(QObject):
     @QtCore.pyqtSlot(str, result=str)
     def trim_video(self, file_path: str, start_time: str = "00:00:00", end_time: str = "", crop_data: str = "") -> str:
         """Exposes video trimming and optional crop to web interface with validation and async handling."""
+        if file_path.startswith("file://") or file_path.startswith("file:"):
+            local_p = QUrl(file_path).toLocalFile()
+            if local_p:
+                file_path = local_p
         crop_box = None
         if crop_data:
             try:
@@ -8869,6 +9041,12 @@ class QuickDropBridge(QObject):
         end_time: str,
         crop_box: tuple[int, int, int, int] | None = None
     ) -> str:
+        if file_path.startswith("file://") or file_path.startswith("file:"):
+            local_p = QUrl(file_path).toLocalFile()
+            if local_p:
+                file_path = local_p
+        file_path = os.path.abspath(file_path)
+
         print(f"[QuickDrop] Video studio request: {file_path} | Trim: {start_time}->{end_time} | Crop: {crop_box}")
         crop_type = CropDialog.detect_crop_type(file_path)
         if crop_type != "video":
@@ -8882,9 +9060,14 @@ class QuickDropBridge(QObject):
             )
             return resp_json
 
-        if not end_time:
+        start_secs = parse_time_to_seconds(start_time)
+        end_secs = parse_time_to_seconds(end_time)
+        if end_secs <= start_secs or not str(end_time).strip() or str(end_time).strip() == "00:00:00":
             dur = get_video_duration(file_path)
-            end_time = format_seconds_to_hhmmss(dur) if dur > 0 else "00:00:10"
+            if dur > start_secs:
+                end_time = format_seconds_to_hhmmss(dur)
+            else:
+                end_time = format_seconds_to_hhmmss(start_secs + 10.0)
 
         dir_name = os.path.dirname(file_path)
         base_name, ext = os.path.splitext(os.path.basename(file_path))
@@ -8896,6 +9079,7 @@ class QuickDropBridge(QObject):
         def run_worker():
             try:
                 out = CropDialog._do_process_video(file_path, start_time, end_time, output_path, crop_box)
+                self.cleanup_preview_proxy(file_path)
                 resp = {
                     "status": "success",
                     "output_path": out,
@@ -8914,9 +9098,246 @@ class QuickDropBridge(QObject):
         threading.Thread(target=run_worker, daemon=True).start()
         return json.dumps({"status": "processing"})
 
+    @QtCore.pyqtSlot(str, str)
+    @QtCore.pyqtSlot(str)
+    def request_preview_proxy(self, file_path: str, preferred_format: str = "") -> None:
+        """Generates a temporary lightweight preview proxy video solely for WebEngine playback."""
+        if file_path.startswith("file://") or file_path.startswith("file:"):
+            local_p = QUrl(file_path).toLocalFile()
+            if local_p:
+                file_path = local_p
+        file_path = os.path.abspath(file_path)
+
+        if not os.path.exists(file_path):
+            resp = {
+                "status": "error",
+                "original_path": file_path,
+                "message": f"Input video file not found: {os.path.basename(file_path)}"
+            }
+            resp_json = json.dumps(resp, ensure_ascii=False)
+            self.window.page().runJavaScript(
+                f"if (window.onPreviewProxyFailed) window.onPreviewProxyFailed({resp_json});"
+            )
+            return
+
+        # Return existing cached proxy if still valid
+        existing = self._preview_proxies.get(file_path)
+        if existing and os.path.exists(existing) and os.path.getsize(existing) > 0:
+            dur = get_video_duration(existing) or get_video_duration(file_path)
+            dur_str = format_seconds_to_hhmmss(dur) if dur > 0 else ""
+            orig_w, orig_h = get_video_dimensions(file_path)
+            proxy_url = QUrl.fromLocalFile(existing).toString()
+            resp = {
+                "status": "success",
+                "original_path": file_path,
+                "proxy_path": existing,
+                "proxy_url": proxy_url,
+                "duration": dur,
+                "duration_str": dur_str,
+                "original_width": orig_w,
+                "original_height": orig_h,
+            }
+            resp_json = json.dumps(resp, ensure_ascii=False)
+            self.window.page().runJavaScript(
+                f"if (window.onPreviewProxyReady) window.onPreviewProxyReady({resp_json});"
+            )
+            return
+
+        # If an active proxy process is already running for this file, kill it
+        old_proc = self._active_proxy_processes.pop(file_path, None)
+        if old_proc:
+            try:
+                old_proc.kill()
+            except Exception:
+                pass
+
+        temp_dir = "/tmp" if os.path.isdir("/tmp") else tempfile.gettempdir()
+        fd, output_proxy_path = tempfile.mkstemp(suffix=".webm", prefix="quickdrop_preview_", dir=temp_dir)
+        os.close(fd)
+
+        args = [
+            "-y",
+            "-i", file_path,
+            "-vf", "scale='min(960,iw)':-2",
+            "-c:v", "libvpx",
+            "-deadline", "realtime",
+            "-cpu-used", "8",
+            "-threads", "2",
+            "-b:v", "1000k",
+            "-c:a", "libvorbis",
+            "-f", "webm",
+            output_proxy_path,
+        ]
+
+        proc = QProcess(self)
+        self._active_proxy_processes[file_path] = proc
+
+        proc_env = QtCore.QProcessEnvironment.systemEnvironment()
+        proc_env.insert("OMP_NUM_THREADS", "1")
+        proc_env.insert("OPENBLAS_NUM_THREADS", "1")
+        proc_env.insert("MKL_NUM_THREADS", "1")
+        proc_env.insert("TBB_NUM_THREADS", "1")
+        proc_env.insert("NUMBA_DISABLE_JIT", "1")
+        proc.setProcessEnvironment(proc_env)
+
+        def on_proxy_finished(exit_code: int, exit_status) -> None:
+            if self._active_proxy_processes.get(file_path) is not proc:
+                return
+            self._active_proxy_processes.pop(file_path, None)
+
+            try:
+                raw_stderr = bytes(proc.readAllStandardError()).decode("utf-8", errors="replace")
+                output_size = os.path.getsize(output_proxy_path) if os.path.exists(output_proxy_path) else 0
+
+                if exit_code == 0 and os.path.exists(output_proxy_path) and output_size > 10 * 1024:
+                    self._preview_proxies[file_path] = output_proxy_path
+                    dur = get_video_duration(output_proxy_path) or get_video_duration(file_path)
+                    dur_str = format_seconds_to_hhmmss(dur) if dur > 0 else ""
+                    orig_w, orig_h = get_video_dimensions(file_path)
+                    proxy_url = QUrl.fromLocalFile(output_proxy_path).toString()
+
+                    resp = {
+                        "status": "success",
+                        "original_path": file_path,
+                        "proxy_path": output_proxy_path,
+                        "proxy_url": proxy_url,
+                        "duration": dur,
+                        "duration_str": dur_str,
+                        "original_width": orig_w,
+                        "original_height": orig_h,
+                    }
+                    resp_json = json.dumps(resp, ensure_ascii=False)
+                    self.window.page().runJavaScript(
+                        f"if (window.onPreviewProxyReady) window.onPreviewProxyReady({resp_json});"
+                    )
+                else:
+                    err_lines = [l.strip() for l in raw_stderr.strip().splitlines() if l.strip()]
+                    err_detail = err_lines[-1] if err_lines else f"FFmpeg exited with code {exit_code}."
+                    print(f"[QuickDrop] Preview proxy generation failed (code {exit_code}, size {output_size} bytes): {err_detail}")
+                    if raw_stderr:
+                        print(f"[QuickDrop] FFmpeg stderr:\n{raw_stderr.strip()}")
+                    if os.path.exists(output_proxy_path):
+                        try:
+                            os.remove(output_proxy_path)
+                        except OSError:
+                            pass
+                    resp = {
+                        "status": "error",
+                        "original_path": file_path,
+                        "message": f"Preview generation failed: {err_detail}"
+                    }
+                    resp_json = json.dumps(resp, ensure_ascii=False)
+                    self.window.page().runJavaScript(
+                        f"if (window.onPreviewProxyFailed) window.onPreviewProxyFailed({resp_json});"
+                    )
+            except Exception as e:
+                print(f"[QuickDrop] Error handling finished preview proxy: {e}")
+                if os.path.exists(output_proxy_path):
+                    try:
+                        os.remove(output_proxy_path)
+                    except OSError:
+                        pass
+                resp = {
+                    "status": "error",
+                    "original_path": file_path,
+                    "message": f"Preview generation error: {e}"
+                }
+                resp_json = json.dumps(resp, ensure_ascii=False)
+                self.window.page().runJavaScript(
+                    f"if (window.onPreviewProxyFailed) window.onPreviewProxyFailed({resp_json});"
+                )
+            finally:
+                proc.deleteLater()
+
+        def on_proxy_error(process_error) -> None:
+            if self._active_proxy_processes.get(file_path) is not proc:
+                return
+            self._active_proxy_processes.pop(file_path, None)
+
+            try:
+                raw_stderr = bytes(proc.readAllStandardError()).decode("utf-8", errors="replace")
+                print(f"[QuickDrop] QProcess errorOccurred ({process_error}): {raw_stderr.strip()}")
+                if os.path.exists(output_proxy_path):
+                    try:
+                        os.remove(output_proxy_path)
+                    except OSError:
+                        pass
+                resp = {
+                    "status": "error",
+                    "original_path": file_path,
+                    "message": "FFmpeg process failed to start or crashed while generating preview."
+                }
+                resp_json = json.dumps(resp, ensure_ascii=False)
+                self.window.page().runJavaScript(
+                    f"if (window.onPreviewProxyFailed) window.onPreviewProxyFailed({resp_json});"
+                )
+            except Exception as e:
+                print(f"[QuickDrop] Error in proxy error handler: {e}")
+            finally:
+                proc.deleteLater()
+
+        proc.finished.connect(on_proxy_finished)
+        proc.errorOccurred.connect(on_proxy_error)
+
+        # 30-second safety timeout on main event loop
+        timer = QTimer(proc)
+        timer.setSingleShot(True)
+        def on_timeout():
+            if self._active_proxy_processes.get(file_path) is proc:
+                print(f"[QuickDrop] Preview proxy generation timed out for {file_path}")
+                proc.kill()
+        timer.timeout.connect(on_timeout)
+        timer.start(30000)
+
+        print(f"[QuickDrop DEBUG] Starting QProcess preview proxy: ffmpeg {' '.join(args)}")
+        proc.start("ffmpeg", args)
+
+    @QtCore.pyqtSlot(str)
+    @QtCore.pyqtSlot()
+    def cleanup_preview_proxy(self, file_path: str = "") -> None:
+        """Cleans up temporary preview proxy files."""
+        if file_path:
+            if file_path.startswith("file://") or file_path.startswith("file:"):
+                local_p = QUrl(file_path).toLocalFile()
+                if local_p:
+                    file_path = local_p
+            file_path = os.path.abspath(file_path)
+            active_p = self._active_proxy_processes.pop(file_path, None)
+            if active_p:
+                try:
+                    active_p.kill()
+                except Exception:
+                    pass
+            temp_path = self._preview_proxies.pop(file_path, None)
+            if temp_path and os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                    print(f"[QuickDrop] Cleaned up preview proxy: {temp_path}")
+                except OSError:
+                    pass
+        else:
+            for fp, ap in list(self._active_proxy_processes.items()):
+                try:
+                    ap.kill()
+                except Exception:
+                    pass
+            self._active_proxy_processes.clear()
+            for fp, tp in list(self._preview_proxies.items()):
+                if tp and os.path.exists(tp):
+                    try:
+                        os.remove(tp)
+                        print(f"[QuickDrop] Cleaned up preview proxy: {tp}")
+                    except OSError:
+                        pass
+            self._preview_proxies.clear()
+
     @QtCore.pyqtSlot(str)
     def open_crop_dialog(self, file_path: str) -> None:
         """Opens CropDialog for given file from WebChannel."""
+        if file_path.startswith("file://") or file_path.startswith("file:"):
+            local_p = QUrl(file_path).toLocalFile()
+            if local_p:
+                file_path = local_p
         crop_type = CropDialog.detect_crop_type(file_path)
         if crop_type == "unsupported":
             resp = {
@@ -8926,6 +9347,20 @@ class QuickDropBridge(QObject):
             resp_json = json.dumps(resp, ensure_ascii=False)
             self.window.page().runJavaScript(
                 f"if (window.handleCropResponse) window.handleCropResponse({resp_json}); else if (window.showToast) window.showToast({resp_json}.message, 'error');"
+            )
+            return
+
+        if crop_type == "video":
+            abs_path = os.path.abspath(file_path)
+            file_url = QUrl.fromLocalFile(abs_path).toString()
+            dur = get_video_duration(abs_path)
+            dur_str = format_seconds_to_hhmmss(dur) if dur > 0 else ""
+            orig_w, orig_h = get_video_dimensions(abs_path)
+            path_json = json.dumps(abs_path)
+            url_json = json.dumps(file_url)
+            dur_json = json.dumps(dur_str)
+            self.window.page().runJavaScript(
+                f"if (window.openCropModal) window.openCropModal({path_json}, {dur_json}, {url_json}, {orig_w}, {orig_h});"
             )
             return
 
@@ -8941,6 +9376,10 @@ class QuickDropBridge(QObject):
     @QtCore.pyqtSlot(str, result=str)
     def validate_crop_file(self, file_path: str) -> str:
         """Validates if file can be cropped/trimmed and returns metadata JSON."""
+        if file_path.startswith("file://") or file_path.startswith("file:"):
+            local_p = QUrl(file_path).toLocalFile()
+            if local_p:
+                file_path = local_p
         crop_type = CropDialog.detect_crop_type(file_path)
         if crop_type == "unsupported":
             return json.dumps({
@@ -8949,14 +9388,24 @@ class QuickDropBridge(QObject):
             })
         duration = 0.0
         dur_str = ""
+        file_url = ""
+        orig_w = 0
+        orig_h = 0
         if crop_type == "video":
-            duration = get_video_duration(file_path)
-            dur_str = format_seconds_to_hhmmss(duration) if duration > 0 else "00:00:10"
+            abs_path = os.path.abspath(file_path)
+            duration = get_video_duration(abs_path)
+            dur_str = format_seconds_to_hhmmss(duration) if duration > 0 else ""
+            file_url = QUrl.fromLocalFile(abs_path).toString()
+            orig_w, orig_h = get_video_dimensions(abs_path)
         return json.dumps({
             "status": "success",
             "category": crop_type,
             "duration": duration,
-            "duration_str": dur_str
+            "duration_str": dur_str,
+            "file_url": file_url,
+            "file_path": os.path.abspath(file_path),
+            "width": orig_w,
+            "height": orig_h,
         })
 
     @QtCore.pyqtSlot(list, str)
@@ -9042,6 +9491,7 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
         self._drag_start_pos = None
         self._press_global_pos = None
         self._is_dragging_window = False
+        self._modal_open = False
         self._last_click_time = 0.0
         self._current_modifier = "DEFAULT"
         self._is_floating = True
@@ -9214,11 +9664,16 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
                     )
                     continue
                 if crop_type == "video":
-                    path_json = json.dumps(path)
-                    dur = get_video_duration(path)
-                    dur_str = json.dumps(format_seconds_to_hhmmss(dur) if dur > 0 else "00:00:10")
+                    abs_path = os.path.abspath(path)
+                    file_url = QUrl.fromLocalFile(abs_path).toString()
+                    dur = get_video_duration(abs_path)
+                    dur_str = format_seconds_to_hhmmss(dur) if dur > 0 else ""
+                    orig_w, orig_h = get_video_dimensions(abs_path)
+                    path_json = json.dumps(abs_path)
+                    url_json = json.dumps(file_url)
+                    dur_json = json.dumps(dur_str)
                     self.page().runJavaScript(
-                        f"if (window.openCropModal) window.openCropModal({path_json}, {dur_str});"
+                        f"if (window.openCropModal) window.openCropModal({path_json}, {dur_json}, {url_json}, {orig_w}, {orig_h});"
                     )
                 else:
                     dialog = CropDialog(path, self)
@@ -9793,6 +10248,36 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
                     self._bridge._execute_video_pipeline(fp, st, et, cb)
                 except Exception as e:
                     print(f"[QuickDrop] Error parsing quickdrop:video_studio: {e}")
+        elif title.startswith("quickdrop:request_preview_proxy:"):
+            parts = title.split(":")
+            if len(parts) >= 3:
+                try:
+                    import urllib.parse
+                    raw_json = urllib.parse.unquote(parts[2])
+                    data = json.loads(raw_json)
+                    fp = data.get("file_path", "")
+                    fmt = data.get("preferred_format", "")
+                    self._bridge.request_preview_proxy(fp, fmt)
+                except Exception as e:
+                    print(f"[QuickDrop] Error parsing quickdrop:request_preview_proxy: {e}")
+        elif title.startswith("quickdrop:cleanup_preview_proxy:"):
+            parts = title.split(":")
+            if len(parts) >= 3:
+                try:
+                    import urllib.parse
+                    fp = urllib.parse.unquote(parts[2])
+                    self._bridge.cleanup_preview_proxy(fp)
+                except Exception as e:
+                    print(f"[QuickDrop] Error parsing quickdrop:cleanup_preview_proxy: {e}")
+        elif title.startswith("quickdrop:set_modal_open:"):
+            parts = title.split(":")
+            if len(parts) >= 3:
+                try:
+                    val = parts[2].lower() in ("true", "1", "yes")
+                    self._modal_open = val
+                    self._bridge.set_modal_open(val)
+                except Exception as e:
+                    print(f"[QuickDrop] Error parsing quickdrop:set_modal_open: {e}")
 
     def _handle_action_click(self, action_name: str, target_state: bool | None = None) -> None:
         """Execute click-triggered actions without requiring file drop."""
@@ -9830,10 +10315,14 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
 
     def start_drag(self, *args, **kwargs) -> None:
         """Forward manual drag start to the bridge."""
+        if getattr(self, "_modal_open", False) or (callable(getattr(self, "window", None)) and getattr(self.window(), "_modal_open", False)):
+            return
         self._bridge.start_drag()
 
     def do_drag(self, *args, **kwargs) -> None:
         """Forward manual dragging to the bridge."""
+        if getattr(self, "_modal_open", False) or (callable(getattr(self, "window", None)) and getattr(self.window(), "_modal_open", False)):
+            return
         self._bridge.do_drag()
 
     def stop_drag(self) -> None:
@@ -10030,6 +10519,10 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
                 event.ignore()
                 return True
         elif event.type() == QEvent.Type.MouseButtonPress:
+            if getattr(self, "_modal_open", False) or (callable(getattr(self, "window", None)) and getattr(self.window(), "_modal_open", False)):
+                self._drag_start_pos = None
+                self._is_dragging_window = False
+                return False
             if event.button() == Qt.MouseButton.LeftButton:
                 self._drag_start_pos = (
                     event.globalPosition().toPoint() - self.window().frameGeometry().topLeft()
@@ -10037,6 +10530,10 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
                 self._press_global_pos = event.globalPosition().toPoint()
                 self._is_dragging_window = False
         elif event.type() == QEvent.Type.MouseMove:
+            if getattr(self, "_modal_open", False) or (callable(getattr(self, "window", None)) and getattr(self.window(), "_modal_open", False)):
+                self._drag_start_pos = None
+                self._is_dragging_window = False
+                return False
             if (
                 event.buttons() == Qt.MouseButton.LeftButton
                 and self._drag_start_pos is not None
@@ -10048,9 +10545,8 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
                 if getattr(self, "_is_dragging_window", False):
                     self.window().move(event.globalPosition().toPoint() - self._drag_start_pos)
         elif event.type() == QEvent.Type.MouseButtonRelease:
-            if event.button() == Qt.MouseButton.LeftButton:
-                self._drag_start_pos = None
-                self._is_dragging_window = False
+            self._drag_start_pos = None
+            self._is_dragging_window = False
         elif event.type() == QEvent.Type.KeyPress:
             if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
                 if event.key() in (
@@ -10074,6 +10570,12 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         """Record drag start position and pass event to super() so regular web clicks still work."""
+        if getattr(self, "_modal_open", False) or (callable(getattr(self, "window", None)) and getattr(self.window(), "_modal_open", False)):
+            self._drag_start_pos = None
+            self._is_dragging_window = False
+            super().mousePressEvent(event)
+            return
+
         if event.button() == Qt.MouseButton.LeftButton:
             self._drag_start_pos = (
                 event.globalPosition().toPoint() - self.window().frameGeometry().topLeft()
@@ -10084,6 +10586,12 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         """Move top-level window on drag and pass event to super() so web clicks/hovers work."""
+        if getattr(self, "_modal_open", False) or (callable(getattr(self, "window", None)) and getattr(self.window(), "_modal_open", False)):
+            self._drag_start_pos = None
+            self._is_dragging_window = False
+            super().mouseMoveEvent(event)
+            return
+
         if (
             event.buttons() == Qt.MouseButton.LeftButton
             and self._drag_start_pos is not None
