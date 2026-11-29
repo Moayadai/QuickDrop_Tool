@@ -569,6 +569,426 @@
       line-height: 1.35;
     }
 
+    /* ── Watermark Modal (Sleek Frosted Glass for Images & Videos) ── */
+    .watermark-modal {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 390px;
+      max-height: 480px;
+      overflow-y: auto;
+      background: rgba(247, 247, 247, 0.96);
+      backdrop-filter: blur(24px) saturate(180%);
+      -webkit-backdrop-filter: blur(24px) saturate(180%);
+      border: 1px solid rgba(0, 0, 0, 0.12);
+      border-radius: 16px;
+      padding: 12px 18px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.22);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      z-index: 1000;
+      color: #222222;
+      display: none;
+      box-sizing: border-box;
+      user-select: none;
+    }
+    .watermark-modal::-webkit-scrollbar {
+      width: 4px;
+    }
+    .watermark-modal::-webkit-scrollbar-thumb {
+      background: rgba(0, 0, 0, 0.18);
+      border-radius: 4px;
+    }
+    .watermark-modal.visible {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .watermark-modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .watermark-modal-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .watermark-modal-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: #1a1a1a;
+      letter-spacing: -0.2px;
+    }
+    .watermark-type-badge {
+      font-size: 11px;
+      font-weight: 600;
+      color: #ff5500;
+      background: rgba(255, 85, 0, 0.1);
+      border: 1px solid rgba(255, 85, 0, 0.22);
+      border-radius: 6px;
+      padding: 2px 7px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .watermark-modal-close {
+      background: transparent;
+      border: none;
+      color: rgba(0, 0, 0, 0.35);
+      font-size: 14px;
+      font-weight: bold;
+      cursor: pointer;
+      border-radius: 50%;
+      width: 24px;
+      height: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .watermark-modal-close:hover {
+      background: rgba(0, 0, 0, 0.08);
+      color: #222222;
+    }
+    .watermark-filename {
+      font-size: 12px;
+      font-weight: 500;
+      color: #666666;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: -3px;
+    }
+
+    /* ── Live Watermark Preview Container & Elements ── */
+    .watermark-preview-container {
+      width: 100%;
+      height: 135px;
+      background: #18181c;
+      border-radius: 10px;
+      border: 1px solid rgba(0, 0, 0, 0.14);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      overflow: hidden;
+      box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.45);
+      box-sizing: border-box;
+    }
+    .watermark-preview-loader {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      color: #9999aa;
+      font-size: 11px;
+      font-weight: 500;
+    }
+    .watermark-spinner-mini {
+      width: 20px;
+      height: 20px;
+      border: 2px solid rgba(255, 85, 0, 0.25);
+      border-top-color: #ff5500;
+      border-radius: 50%;
+      animation: wmSpin 0.7s linear infinite;
+    }
+    @keyframes wmSpin {
+      to { transform: rotate(360deg); }
+    }
+    .watermark-preview-placeholder {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      color: #666677;
+      font-size: 11px;
+    }
+    .watermark-media-wrapper {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      max-width: 100%;
+      max-height: 100%;
+    }
+    .watermark-preview-img {
+      max-width: 100%;
+      max-height: 135px;
+      display: block;
+      object-fit: contain;
+      user-select: none;
+      pointer-events: none;
+      border-radius: 4px;
+    }
+    .watermark-live-overlay {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      box-sizing: border-box;
+      overflow: hidden;
+      display: flex;
+    }
+    .watermark-live-stamp {
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      user-select: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.2;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+    }
+    .watermark-tiled-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px 16px;
+      justify-content: center;
+      align-items: center;
+      width: 150%;
+      height: 150%;
+      transform: rotate(-25deg);
+      pointer-events: none;
+      user-select: none;
+      overflow: hidden;
+    }
+    .watermark-tiled-stamp {
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      white-space: nowrap;
+      user-select: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+    }
+    .watermark-row-dual {
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+    }
+    .watermark-row-dual .flex-1 {
+      flex: 1;
+      min-width: 0;
+    }
+    .watermark-control-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .watermark-label-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .watermark-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: #333333;
+    }
+    .watermark-hex-badge, .watermark-val-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: #555555;
+      background: rgba(0, 0, 0, 0.05);
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-family: monospace;
+    }
+    .watermark-text-input {
+      background: #ffffff;
+      border: 1px solid rgba(0, 0, 0, 0.16);
+      border-radius: 8px;
+      color: #222222;
+      padding: 6px 10px;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s ease;
+      font-family: inherit;
+    }
+    .watermark-text-input:focus {
+      border-color: #ff5500;
+      box-shadow: 0 0 0 2px rgba(255, 85, 0, 0.2);
+    }
+    .watermark-select {
+      background: #ffffff;
+      border: 1px solid rgba(0, 0, 0, 0.16);
+      border-radius: 8px;
+      color: #222222;
+      padding: 6px 10px;
+      font-size: 12.5px;
+      outline: none;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .watermark-select:focus {
+      border-color: #ff5500;
+    }
+    .watermark-palette-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 3px 0;
+    }
+    .watermark-swatch {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: 2px solid transparent;
+      cursor: pointer;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+      transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+      padding: 0;
+      outline: none;
+    }
+    .watermark-swatch[data-color="#FFFFFF"] {
+      border: 1px solid rgba(0, 0, 0, 0.22);
+    }
+    .watermark-swatch:hover {
+      transform: scale(1.15);
+    }
+    .watermark-swatch.active {
+      transform: scale(1.18);
+      border-color: #ff5500;
+      box-shadow: 0 0 0 2px rgba(255, 85, 0, 0.4);
+    }
+    .watermark-custom-picker-wrap {
+      position: relative;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(135deg, #FF0000, #FF7A00, #FFD700, #22C55E, #00D2FF, #9333EA);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .watermark-custom-picker-wrap:hover {
+      transform: scale(1.15);
+    }
+    .watermark-custom-picker-wrap.active {
+      transform: scale(1.18);
+      box-shadow: 0 0 0 2px #ff5500, 0 2px 6px rgba(0, 0, 0, 0.25);
+    }
+    .watermark-custom-input {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+      cursor: pointer;
+      border: none;
+      padding: 0;
+    }
+    .watermark-custom-picker-icon {
+      font-size: 13px;
+      pointer-events: none;
+      line-height: 1;
+    }
+    .watermark-slider {
+      width: 100%;
+      accent-color: #ff5500;
+      cursor: pointer;
+      margin: 2px 0;
+    }
+    .watermark-error-msg {
+      color: #d32f2f;
+      font-size: 12px;
+      font-weight: 600;
+      background: rgba(255, 59, 48, 0.08);
+      border: 1px solid rgba(255, 59, 48, 0.25);
+      border-radius: 8px;
+      padding: 7px 10px;
+      text-align: center;
+      line-height: 1.35;
+    }
+    .watermark-btn-row {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      margin-top: 4px;
+    }
+    .watermark-btn-cancel {
+      background-color: rgba(0, 0, 0, 0.06);
+      color: #444444;
+      border: none;
+      border-radius: 8px;
+      padding: 7px 15px;
+      font-weight: 500;
+      font-size: 13px;
+      cursor: pointer;
+      transition: background-color 0.15s ease;
+    }
+    .watermark-btn-cancel:hover {
+      background-color: rgba(0, 0, 0, 0.1);
+      color: #222222;
+    }
+    .watermark-btn-confirm {
+      background-color: #ff5500;
+      color: white;
+      border: none;
+      border-radius: 8px;
+      padding: 7px 18px;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+      box-shadow: 0 2px 6px rgba(255, 85, 0, 0.35);
+      transition: background-color 0.15s ease, transform 0.1s ease;
+    }
+    .watermark-btn-confirm:hover {
+      background-color: #ff661a;
+      transform: translateY(-1px);
+    }
+    .watermark-btn-confirm:disabled {
+      background-color: rgba(0, 0, 0, 0.15);
+      color: rgba(0, 0, 0, 0.35);
+      box-shadow: none;
+      cursor: not-allowed;
+      transform: none;
+    }
+    .watermark-loading-overlay {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-radius: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      z-index: 1010;
+    }
+    .watermark-spinner {
+      width: 32px;
+      height: 32px;
+      border: 3.5px solid rgba(255, 85, 0, 0.18);
+      border-top-color: #ff5500;
+      border-radius: 50%;
+      animation: compressSpin 0.75s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+    .watermark-loading-text {
+      font-size: 13px;
+      font-weight: 700;
+      color: #222222;
+      letter-spacing: 0.2px;
+      text-align: center;
+    }
+    .watermark-loading-subtext {
+      font-size: 11px;
+      font-weight: 500;
+      color: #666666;
+      text-align: center;
+    }
+
     /* ── Mobile-Like Visual Video Studio (Simultaneous Trim & Crop) ── */
     .crop-modal {
       position: absolute;
@@ -1541,6 +1961,114 @@
       </div>
     </div>
 
+    <!-- Watermark Modal (Sleek Frosted Glass for Images & Videos) -->
+    <div id="watermarkModal" class="watermark-modal">
+      <div class="watermark-modal-header">
+        <div class="watermark-modal-title-row">
+          <span class="watermark-modal-title">Watermark</span>
+          <span id="watermarkTypeBadge" class="watermark-type-badge">Image</span>
+        </div>
+        <button class="watermark-modal-close" onclick="closeWatermarkModal()" aria-label="Close">✕</button>
+      </div>
+
+      <div class="watermark-filename" id="watermarkFilename" title="File to watermark">filename.png</div>
+
+      <!-- Live Watermark Preview Area -->
+      <div class="watermark-preview-container" id="watermarkPreviewContainer">
+        <!-- Loader / Placeholder during video frame extraction -->
+        <div id="watermarkPreviewLoader" class="watermark-preview-loader" style="display: none;">
+          <div class="watermark-spinner-mini"></div>
+          <span class="watermark-loader-text">Extracting video frame...</span>
+        </div>
+        <!-- Media & Watermark Overlay Wrapper -->
+        <div id="watermarkMediaWrapper" class="watermark-media-wrapper" style="display: none;">
+          <img id="watermarkPreviewImg" class="watermark-preview-img" alt="Preview frame" />
+          <div id="watermarkLiveOverlay" class="watermark-live-overlay"></div>
+        </div>
+        <!-- Empty / Fallback State -->
+        <div id="watermarkPreviewPlaceholder" class="watermark-preview-placeholder">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity: 0.5;"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+          <span>Live Preview</span>
+        </div>
+      </div>
+
+      <!-- Text & Position Row (Compact Dual Column) -->
+      <div class="watermark-row-dual">
+        <div class="watermark-control-group flex-1">
+          <label for="watermarkTextInput" class="watermark-label">Watermark Text</label>
+          <input type="text" id="watermarkTextInput" class="watermark-text-input" placeholder="e.g. CONFIDENTIAL" value="CONFIDENTIAL" oninput="updateWatermarkLivePreview()" />
+        </div>
+        <div class="watermark-control-group flex-1">
+          <label for="watermarkPosSelect" class="watermark-label">Position</label>
+          <select id="watermarkPosSelect" class="watermark-select" onchange="updateWatermarkLivePreview()">
+            <option value="Center" selected>Center</option>
+            <option value="Bottom Right">Bottom Right</option>
+            <option value="Bottom Left">Bottom Left</option>
+            <option value="Top Right">Top Right</option>
+            <option value="Top Left">Top Left</option>
+            <option value="Tiled / Diagonal">Tiled / Diagonal</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Color Selector Row with Preset Swatches & Custom Color Input -->
+      <div class="watermark-control-group">
+        <div class="watermark-label-row">
+          <label class="watermark-label">Color</label>
+          <span id="watermarkColorHexLabel" class="watermark-hex-badge">#FF7A00</span>
+        </div>
+        <div class="watermark-palette-row">
+          <button type="button" class="watermark-swatch" data-color="#FFFFFF" style="background: #FFFFFF;" title="White" onclick="selectWatermarkColor('#FFFFFF')"></button>
+          <button type="button" class="watermark-swatch" data-color="#000000" style="background: #000000;" title="Black" onclick="selectWatermarkColor('#000000')"></button>
+          <button type="button" class="watermark-swatch" data-color="#EF4444" style="background: #EF4444;" title="Red" onclick="selectWatermarkColor('#EF4444')"></button>
+          <button type="button" class="watermark-swatch" data-color="#00D2FF" style="background: #00D2FF;" title="Neon Blue" onclick="selectWatermarkColor('#00D2FF')"></button>
+          <button type="button" class="watermark-swatch active" data-color="#FF7A00" style="background: #FF7A00;" title="Orange" onclick="selectWatermarkColor('#FF7A00')"></button>
+          <button type="button" class="watermark-swatch" data-color="#FFD700" style="background: #FFD700;" title="Gold" onclick="selectWatermarkColor('#FFD700')"></button>
+          <button type="button" class="watermark-swatch" data-color="#22C55E" style="background: #22C55E;" title="Green" onclick="selectWatermarkColor('#22C55E')"></button>
+          
+          <!-- Native HTML5 Custom Color Picker Button -->
+          <div class="watermark-custom-picker-wrap" id="watermarkCustomWrap" title="Pick Custom Color">
+            <input type="color" id="watermarkCustomColor" class="watermark-custom-input" value="#FF7A00" onchange="onCustomWatermarkColorChange(this.value)" oninput="onCustomWatermarkColorChange(this.value)" />
+            <div id="watermarkCustomPickerPreview" class="watermark-custom-picker-icon">🎨</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Opacity & Font Size Row (Compact Dual Column) -->
+      <div class="watermark-row-dual">
+        <div class="watermark-control-group flex-1">
+          <div class="watermark-label-row">
+            <label for="watermarkOpacitySlider" class="watermark-label">Opacity</label>
+            <span id="watermarkOpacityLabel" class="watermark-val-label">45%</span>
+          </div>
+          <input type="range" id="watermarkOpacitySlider" class="watermark-slider" min="5" max="100" value="45" oninput="onWatermarkOpacityChange(this.value)" />
+        </div>
+        <div class="watermark-control-group flex-1">
+          <div class="watermark-label-row">
+            <label for="watermarkFontSizeSlider" class="watermark-label">Font Size</label>
+            <span id="watermarkFontSizeLabel" class="watermark-val-label">36px</span>
+          </div>
+          <input type="range" id="watermarkFontSizeSlider" class="watermark-slider" min="14" max="120" value="36" oninput="onWatermarkFontSizeChange(this.value)" />
+        </div>
+      </div>
+
+      <!-- Error Message Element -->
+      <div id="watermarkErrorMsg" class="watermark-error-msg" style="display: none;"></div>
+
+      <!-- Action Buttons -->
+      <div class="watermark-btn-row">
+        <button class="watermark-btn-cancel" onclick="closeWatermarkModal()">Cancel</button>
+        <button class="watermark-btn-confirm" id="watermarkConfirmBtn" onclick="executeWatermark()">Apply Watermark</button>
+      </div>
+
+      <!-- Glass-morphism Loading Overlay -->
+      <div id="watermarkLoadingOverlay" class="watermark-loading-overlay" style="display: none;">
+        <div class="watermark-spinner"></div>
+        <div class="watermark-loading-text">Applying Watermark...</div>
+        <div class="watermark-loading-subtext">Rendering watermark onto media...</div>
+      </div>
+    </div>
+
     <!-- Video Studio Modal (Integrated Visual Trim & Spatial Crop) -->
     <div id="cropModal" class="crop-modal video-studio-modal">
       <!-- Video Studio Init Loading Spinner (Samsung Studio experience) -->
@@ -1910,6 +2438,423 @@
         b.compress_file(window.currentCompressFile, sliderVal);
       } else {
         document.title = 'quickdrop:compress:' + (window.currentCompressFile || '') + ':' + sliderVal + ':' + Date.now();
+      }
+    };
+
+    // ── Watermark Media Studio Handlers (Images & Videos) ──
+    window.currentWatermarkFile = null;
+    window.watermarkSelectedColor = '#FF7A00';
+
+    window.getWatermarkCategory = function(filePath) {
+      if (!filePath || typeof filePath !== 'string') return 'unsupported';
+      const cleanPath = filePath.split('?')[0].split('#')[0];
+      const ext = '.' + cleanPath.split('.').pop().toLowerCase();
+      const imageExts = ['.png', '.jpg', '.jpeg', '.webp', '.bmp'];
+      const videoExts = ['.mp4', '.mkv', '.mov', '.webm', '.avi'];
+      if (imageExts.includes(ext)) return 'image';
+      if (videoExts.includes(ext)) return 'video';
+      return 'unsupported';
+    };
+
+    window.selectWatermarkColor = function(hex) {
+      window.watermarkSelectedColor = hex;
+      const hexLabel = document.getElementById('watermarkColorHexLabel');
+      if (hexLabel) hexLabel.textContent = hex.toUpperCase();
+
+      const customInput = document.getElementById('watermarkCustomColor');
+      if (customInput) customInput.value = hex;
+
+      const customWrap = document.getElementById('watermarkCustomWrap');
+      if (customWrap) customWrap.classList.remove('active');
+
+      const swatches = document.querySelectorAll('.watermark-swatch');
+      swatches.forEach(swatch => {
+        if (swatch.dataset.color && swatch.dataset.color.toLowerCase() === hex.toLowerCase()) {
+          swatch.classList.add('active');
+        } else {
+          swatch.classList.remove('active');
+        }
+      });
+      window.updateWatermarkLivePreview();
+    };
+
+    window.onCustomWatermarkColorChange = function(hex) {
+      if (!hex) return;
+      window.watermarkSelectedColor = hex;
+      const hexLabel = document.getElementById('watermarkColorHexLabel');
+      if (hexLabel) hexLabel.textContent = hex.toUpperCase();
+
+      const swatches = document.querySelectorAll('.watermark-swatch');
+      let matched = false;
+      swatches.forEach(swatch => {
+        if (swatch.dataset.color && swatch.dataset.color.toLowerCase() === hex.toLowerCase()) {
+          swatch.classList.add('active');
+          matched = true;
+        } else {
+          swatch.classList.remove('active');
+        }
+      });
+
+      const customWrap = document.getElementById('watermarkCustomWrap');
+      if (customWrap) {
+        if (matched) {
+          customWrap.classList.remove('active');
+        } else {
+          customWrap.classList.add('active');
+        }
+      }
+      window.updateWatermarkLivePreview();
+    };
+
+    window.onWatermarkOpacityChange = function(val) {
+      const lbl = document.getElementById('watermarkOpacityLabel');
+      if (lbl) lbl.textContent = `${val}%`;
+      window.updateWatermarkLivePreview();
+    };
+
+    window.onWatermarkFontSizeChange = function(val) {
+      const lbl = document.getElementById('watermarkFontSizeLabel');
+      if (lbl) lbl.textContent = `${val}px`;
+      window.updateWatermarkLivePreview();
+    };
+
+    window.updateWatermarkLivePreview = function() {
+      const overlay = document.getElementById('watermarkLiveOverlay');
+      if (!overlay) return;
+
+      const textInput = document.getElementById('watermarkTextInput');
+      const text = (textInput && textInput.value) ? textInput.value : 'CONFIDENTIAL';
+
+      const posSelect = document.getElementById('watermarkPosSelect');
+      const position = posSelect ? posSelect.value : 'Center';
+
+      const colorHex = window.watermarkSelectedColor || '#FF7A00';
+
+      const opSlider = document.getElementById('watermarkOpacitySlider');
+      const opacityVal = opSlider ? Number(opSlider.value) : 45;
+      const opacityNorm = Math.max(0.05, Math.min(1.0, opacityVal / 100));
+
+      const sizeSlider = document.getElementById('watermarkFontSizeSlider');
+      const fontSizeVal = sizeSlider ? Number(sizeSlider.value) : 36;
+
+      const img = document.getElementById('watermarkPreviewImg');
+      const renderedH = (img && img.clientHeight > 0) ? img.clientHeight : 135;
+      const scaledSize = Math.max(8, Math.min(36, Math.round(fontSizeVal * (renderedH / 460))));
+
+      overlay.innerHTML = '';
+
+      if (position === 'Tiled / Diagonal') {
+        overlay.style.justifyContent = 'center';
+        overlay.style.alignItems = 'center';
+        overlay.style.padding = '0';
+
+        const tiledGrid = document.createElement('div');
+        tiledGrid.className = 'watermark-tiled-grid';
+        for (let i = 0; i < 20; i++) {
+          const stamp = document.createElement('span');
+          stamp.className = 'watermark-tiled-stamp';
+          stamp.textContent = text;
+          stamp.style.color = colorHex;
+          stamp.style.opacity = opacityNorm.toString();
+          stamp.style.fontSize = `${Math.max(7, Math.round(scaledSize * 0.85))}px`;
+          tiledGrid.appendChild(stamp);
+        }
+        overlay.appendChild(tiledGrid);
+      } else {
+        overlay.style.padding = '6px 8px';
+        if (position === 'Bottom Right') {
+          overlay.style.justifyContent = 'flex-end';
+          overlay.style.alignItems = 'flex-end';
+          overlay.style.textAlign = 'right';
+        } else if (position === 'Bottom Left') {
+          overlay.style.justifyContent = 'flex-start';
+          overlay.style.alignItems = 'flex-end';
+          overlay.style.textAlign = 'left';
+        } else if (position === 'Top Right') {
+          overlay.style.justifyContent = 'flex-end';
+          overlay.style.alignItems = 'flex-start';
+          overlay.style.textAlign = 'right';
+        } else if (position === 'Top Left') {
+          overlay.style.justifyContent = 'flex-start';
+          overlay.style.alignItems = 'flex-start';
+          overlay.style.textAlign = 'left';
+        } else { // Center
+          overlay.style.justifyContent = 'center';
+          overlay.style.alignItems = 'center';
+          overlay.style.textAlign = 'center';
+        }
+
+        const stamp = document.createElement('span');
+        stamp.className = 'watermark-live-stamp';
+        stamp.textContent = text;
+        stamp.style.color = colorHex;
+        stamp.style.opacity = opacityNorm.toString();
+        stamp.style.fontSize = `${scaledSize}px`;
+        overlay.appendChild(stamp);
+      }
+    };
+
+    window.setWatermarkPreviewImage = function(url) {
+      const loader = document.getElementById('watermarkPreviewLoader');
+      const wrapper = document.getElementById('watermarkMediaWrapper');
+      const img = document.getElementById('watermarkPreviewImg');
+      const placeholder = document.getElementById('watermarkPreviewPlaceholder');
+      const overlay = document.getElementById('watermarkLiveOverlay');
+
+      if (!url) {
+        if (loader) loader.style.display = 'none';
+        if (wrapper) wrapper.style.display = 'none';
+        if (placeholder) placeholder.style.display = 'flex';
+        return;
+      }
+
+      if (placeholder) placeholder.style.display = 'none';
+      if (loader) loader.style.display = 'none';
+      if (wrapper) wrapper.style.display = 'inline-flex';
+      if (img) {
+        img.style.display = 'block';
+        img.onload = function() {
+          if (loader) loader.style.display = 'none';
+          if (wrapper) wrapper.style.display = 'inline-flex';
+          if (overlay) overlay.style.display = 'flex';
+          window.updateWatermarkLivePreview();
+        };
+        img.onerror = function() {
+          console.warn('[QuickDrop] Failed to load watermark preview image:', url);
+          if (loader) loader.style.display = 'none';
+          if (placeholder) placeholder.style.display = 'flex';
+        };
+        img.src = url;
+      }
+    };
+
+    window.onWatermarkPreviewError = function() {
+      const loader = document.getElementById('watermarkPreviewLoader');
+      if (loader) loader.style.display = 'none';
+      const placeholder = document.getElementById('watermarkPreviewPlaceholder');
+      if (placeholder) placeholder.style.display = 'flex';
+    };
+
+    window.showWatermarkError = function(msg) {
+      const errEl = document.getElementById('watermarkErrorMsg');
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.style.display = 'block';
+      }
+      if (window.showToast) {
+        window.showToast(msg, 'error');
+      }
+    };
+
+    window.hideWatermarkLoading = function() {
+      const loader = document.getElementById('watermarkLoadingOverlay');
+      if (loader) loader.style.display = 'none';
+      const confirmBtn = document.getElementById('watermarkConfirmBtn');
+      if (confirmBtn) confirmBtn.disabled = false;
+    };
+
+    window.showWatermarkLoading = function(category) {
+      const loader = document.getElementById('watermarkLoadingOverlay');
+      if (loader) {
+        const subtext = loader.querySelector('.watermark-loading-subtext');
+        if (subtext) {
+          subtext.textContent = (category === 'video')
+            ? 'Compositing watermark onto video with FFmpeg...'
+            : 'Rendering watermark onto image with Pillow...';
+        }
+        loader.style.display = 'flex';
+      }
+      const confirmBtn = document.getElementById('watermarkConfirmBtn');
+      if (confirmBtn) confirmBtn.disabled = true;
+      const errEl = document.getElementById('watermarkErrorMsg');
+      if (errEl) errEl.style.display = 'none';
+    };
+
+    window.openWatermarkModal = function(filePath, fileCategory, previewUrl) {
+      window.notifyModalState(true);
+      window.currentWatermarkFile = filePath || '';
+      const category = fileCategory || window.getWatermarkCategory(window.currentWatermarkFile);
+      const modal = document.getElementById('watermarkModal');
+      const filenameEl = document.getElementById('watermarkFilename');
+      const badgeEl = document.getElementById('watermarkTypeBadge');
+      const confirmBtn = document.getElementById('watermarkConfirmBtn');
+      const errEl = document.getElementById('watermarkErrorMsg');
+
+      if (errEl) {
+        errEl.textContent = '';
+        errEl.style.display = 'none';
+      }
+      window.hideWatermarkLoading();
+
+      if (category === 'unsupported') {
+        const errorText = 'Unsupported file type. Watermark only supports image and video files.';
+        window.showWatermarkError(errorText);
+        if (confirmBtn) confirmBtn.disabled = true;
+        if (modal) {
+          modal.classList.add('visible');
+          window.notifyModalState(true);
+        }
+        return;
+      }
+
+      if (confirmBtn) confirmBtn.disabled = false;
+
+      const baseName = filePath ? filePath.split(/[\\/]/).pop() : 'Unknown file';
+      if (filenameEl) filenameEl.textContent = baseName;
+      if (badgeEl) {
+        badgeEl.textContent = (category === 'video') ? 'Video' : 'Image';
+        badgeEl.style.color = (category === 'video') ? '#00D2FF' : '#ff5500';
+        badgeEl.style.background = (category === 'video') ? 'rgba(0, 210, 255, 0.1)' : 'rgba(255, 85, 0, 0.1)';
+        badgeEl.style.borderColor = (category === 'video') ? 'rgba(0, 210, 255, 0.25)' : 'rgba(255, 85, 0, 0.22)';
+      }
+
+      // Reset default color to Orange #FF7A00
+      window.selectWatermarkColor('#FF7A00');
+
+      // Reset opacity and font size
+      const opSlider = document.getElementById('watermarkOpacitySlider');
+      if (opSlider) {
+        opSlider.value = 45;
+        const lbl = document.getElementById('watermarkOpacityLabel');
+        if (lbl) lbl.textContent = '45%';
+      }
+      const sizeSlider = document.getElementById('watermarkFontSizeSlider');
+      if (sizeSlider) {
+        sizeSlider.value = 36;
+        const lbl = document.getElementById('watermarkFontSizeLabel');
+        if (lbl) lbl.textContent = '36px';
+      }
+
+      // Handle Preview Binding
+      if (category === 'image') {
+        const resolvedUrl = previewUrl || (filePath ? ('file://' + filePath.replace(/\\/g, '/')) : '');
+        window.setWatermarkPreviewImage(resolvedUrl);
+      } else if (category === 'video') {
+        if (previewUrl) {
+          window.setWatermarkPreviewImage(previewUrl);
+        } else {
+          // Show loader while QProcess extracts frame
+          const loader = document.getElementById('watermarkPreviewLoader');
+          if (loader) loader.style.display = 'flex';
+          const wrapper = document.getElementById('watermarkMediaWrapper');
+          if (wrapper) wrapper.style.display = 'none';
+          const placeholder = document.getElementById('watermarkPreviewPlaceholder');
+          if (placeholder) placeholder.style.display = 'none';
+          // In case backend needs trigger from frontend:
+          const b = window.backend || (typeof backend !== 'undefined' ? backend : null);
+          if (b && typeof b.extract_video_watermark_preview === 'function') {
+            b.extract_video_watermark_preview(window.currentWatermarkFile);
+          } else {
+            document.title = 'quickdrop:extract_video_watermark_preview:' + encodeURIComponent(window.currentWatermarkFile) + ':' + Date.now();
+          }
+        }
+      }
+
+      window.updateWatermarkLivePreview();
+
+      if (modal) {
+        modal.classList.add('visible');
+        window.notifyModalState(true);
+      }
+    };
+
+    window.closeWatermarkModal = function() {
+      const modal = document.getElementById('watermarkModal');
+      if (modal) {
+        modal.classList.remove('visible');
+      }
+      window.hideWatermarkLoading();
+      window.notifyModalState(false);
+
+      const targetFile = window.currentWatermarkFile;
+      window.currentWatermarkFile = null;
+
+      // Clean up preview img and notify backend to remove temp jpg
+      const img = document.getElementById('watermarkPreviewImg');
+      if (img) img.src = '';
+      const wrapper = document.getElementById('watermarkMediaWrapper');
+      if (wrapper) wrapper.style.display = 'none';
+      const loader = document.getElementById('watermarkPreviewLoader');
+      if (loader) loader.style.display = 'none';
+      const placeholder = document.getElementById('watermarkPreviewPlaceholder');
+      if (placeholder) placeholder.style.display = 'flex';
+
+      const b = window.backend || (typeof backend !== 'undefined' ? backend : null);
+      if (b && typeof b.cleanup_watermark_preview === 'function') {
+        b.cleanup_watermark_preview(targetFile || '');
+      } else {
+        document.title = 'quickdrop:cleanup_watermark_preview:' + encodeURIComponent(targetFile || '') + ':' + Date.now();
+      }
+    };
+
+    window.executeWatermark = function() {
+      if (!window.currentWatermarkFile) {
+        window.showWatermarkError('No file selected for watermarking.');
+        return;
+      }
+
+      const category = window.getWatermarkCategory(window.currentWatermarkFile);
+      if (category === 'unsupported') {
+        window.showWatermarkError('Unsupported file type. Watermark only supports image and video files.');
+        return;
+      }
+
+      const textInput = document.getElementById('watermarkTextInput');
+      const text = (textInput && textInput.value) ? textInput.value.trim() : 'CONFIDENTIAL';
+      if (!text) {
+        window.showWatermarkError('Please enter a watermark text.');
+        return;
+      }
+
+      const posSelect = document.getElementById('watermarkPosSelect');
+      const position = posSelect ? posSelect.value : 'Center';
+
+      const colorHex = window.watermarkSelectedColor || '#FF7A00';
+
+      const opSlider = document.getElementById('watermarkOpacitySlider');
+      const opacity = opSlider ? Number(opSlider.value) : 45;
+
+      const sizeSlider = document.getElementById('watermarkFontSizeSlider');
+      const fontSize = sizeSlider ? Number(sizeSlider.value) : 36;
+
+      window.showWatermarkLoading(category);
+
+      const b = window.backend || (typeof backend !== 'undefined' ? backend : null);
+      if (b && typeof b.apply_watermark === 'function') {
+        b.apply_watermark(window.currentWatermarkFile, text, colorHex, opacity, position, fontSize);
+      } else {
+        const payload = {
+          file_path: window.currentWatermarkFile,
+          text: text,
+          color_hex: colorHex,
+          opacity: opacity,
+          position: position,
+          font_size: fontSize
+        };
+        document.title = 'quickdrop:watermark:' + encodeURIComponent(JSON.stringify(payload)) + ':' + Date.now();
+      }
+    };
+
+    window.handleWatermarkResponse = function(response) {
+      window.hideWatermarkLoading();
+      if (!response) return;
+      if (typeof response === 'string') {
+        try { response = JSON.parse(response); } catch (_) {}
+      }
+
+      if (response.status === 'error') {
+        const msg = response.message || 'Watermarking failed. Please check your inputs.';
+        window.showWatermarkError(msg);
+      } else if (response.status === 'success') {
+        const successMsg = response.message || 'Watermark applied successfully!';
+        if (window.showToast) {
+          window.showToast(successMsg, 'success');
+        }
+        setTimeout(() => {
+          window.closeWatermarkModal();
+        }, 800);
+      } else {
+        window.showWatermarkError(response.message || 'An unexpected error occurred during watermarking.');
       }
     };
 
@@ -2839,6 +3784,11 @@
         compressModalEl.addEventListener('mousedown', (e) => { e.stopPropagation(); });
         compressModalEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
       }
+      const watermarkModalEl = document.getElementById('watermarkModal');
+      if (watermarkModalEl) {
+        watermarkModalEl.addEventListener('mousedown', (e) => { e.stopPropagation(); });
+        watermarkModalEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+      }
       const playheadEl = document.getElementById('timelinePlayhead');
       if (playheadEl) {
         playheadEl.addEventListener('mousedown', (e) => { e.stopPropagation(); });
@@ -3651,13 +4601,16 @@
       if (
         e.target.closest('#cropModal') ||
         e.target.closest('#compressModal') ||
+        e.target.closest('#watermarkModal') ||
         e.target.closest('.crop-modal') ||
-        e.target.closest('.compress-modal')
+        e.target.closest('.compress-modal') ||
+        e.target.closest('.watermark-modal')
       ) {
         return;
       }
       const isInteractive = e.target.closest('button') ||
                             e.target.closest('input') ||
+                            e.target.closest('select') ||
                             e.target.closest('.action-btn') ||
                             e.target.closest('.petal-group') ||
                             e.target.closest('.petal-slice') ||
@@ -3668,6 +4621,10 @@
                             e.target.closest('#tooltip') ||
                             e.target.closest('.crop-modal') ||
                             e.target.closest('.compress-modal') ||
+                            e.target.closest('.watermark-modal') ||
+                            e.target.closest('.watermark-swatch') ||
+                            e.target.closest('.watermark-slider') ||
+                            e.target.closest('.watermark-custom-picker-wrap') ||
                             e.target.closest('.timeline-handle') ||
                             e.target.closest('.crop-handle') ||
                             e.target.closest('#cropBoundingBox') ||
