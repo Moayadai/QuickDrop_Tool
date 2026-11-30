@@ -1,5 +1,6 @@
 import os
 import sys
+import traceback
 
 # Lock Threading Env Vars at the VERY TOP (Before ANY other imports) to prevent TBB/Numba/OpenMP fork SIGTRAP crashes
 os.environ["TBB_NUM_THREADS"] = "1"
@@ -4349,6 +4350,20 @@ def get_unique_clean_output_path(input_path: str, is_video: bool = False) -> str
     return candidate
 
 
+ANNOTATE_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+
+
+def detect_annotate_type(path: str) -> str:
+    """Returns 'image' or 'unsupported' based on file extension."""
+    if not path:
+        return "unsupported"
+    clean = path.split("?")[0].split("#")[0]
+    _, ext = os.path.splitext(clean.lower())
+    if ext in ANNOTATE_IMAGE_EXTS:
+        return "image"
+    return "unsupported"
+
+
 class RedactCanvasWidget(QWidget):
     """Interactive canvas allowing the user to actively drag a rectangle to redact with real-time live preview."""
 
@@ -5394,7 +5409,11 @@ class EllipseAnnotationItem(AnnotationItem):
         cx = self.rect.center().x()
         cy = self.rect.center().y()
         tol = max(self.stroke_width / 2.0, 10.0 * scale)
-        val = ((pt.x() - cx) / (rx + tol)) ** 2 + ((pt.y() - cy) / (ry + tol)) ** 2
+        denom_x = rx + tol
+        denom_y = ry + tol
+        if denom_x <= 0.0 or denom_y <= 0.0:
+            return False
+        val = ((pt.x() - cx) / denom_x) ** 2 + ((pt.y() - cy) / denom_y) ** 2
         return val <= 1.0
 
     def draw(self, painter: QPainter) -> None:
@@ -5549,7 +5568,7 @@ class PenStrokeAnnotationItem(AnnotationItem):
             if l2 == 0.0:
                 dist = math.hypot(pt.x() - p1.x(), pt.y() - p1.y())
             else:
-                t = max(0.0, min(1.0, ((pt.x() - p1.x()) * dx + (pt.y() - self.p1.y()) * dy) / l2))
+                t = max(0.0, min(1.0, ((pt.x() - p1.x()) * dx + (pt.y() - p1.y()) * dy) / l2))
                 proj_x = p1.x() + t * dx
                 proj_y = p1.y() + t * dy
                 dist = math.hypot(pt.x() - proj_x, pt.y() - proj_y)
@@ -5767,289 +5786,329 @@ class AnnotateCanvasWidget(QWidget):
                 painter.drawPolygon(QPolygonF([p2, p_left, p_right]))
 
     def paintEvent(self, event) -> None:  # noqa: N802
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        try:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
 
-        drect = self._get_display_rect()
+            drect = self._get_display_rect()
 
-        # Canvas card backdrop
-        painter.fillRect(drect.toRect(), QColor(245, 245, 247))
+            # Canvas card backdrop
+            painter.fillRect(drect.toRect(), QColor(245, 245, 247))
 
-        if not self.original_pixmap.isNull():
-            painter.drawPixmap(drect.toRect(), self.original_pixmap)
+            if not self.original_pixmap.isNull():
+                painter.drawPixmap(drect.toRect(), self.original_pixmap)
 
-        if not self.drawing_layer.isNull():
-            painter.drawPixmap(drect.toRect(), self.drawing_layer)
+            if not self.drawing_layer.isNull():
+                painter.drawPixmap(drect.toRect(), self.drawing_layer)
 
-        # Live shape preview while dragging
-        if (
-            self._is_drawing
-            and self._start_point
-            and self._current_point
-            and self.current_tool in ("Rectangle", "Ellipse", "Arrow")
-        ):
-            painter.save()
-            painter.setClipRect(drect)
-            scale_x = drect.width() / float(self._img_w)
-            scale_y = drect.height() / float(self._img_h)
-            painter.translate(drect.x(), drect.y())
-            painter.scale(scale_x, scale_y)
-            stroke = max(1.0, float(self.thickness) * self._get_image_scale())
-            self._draw_shape(
-                painter,
-                self.current_tool,
-                self._start_point,
-                self._current_point,
-                self.current_color,
-                stroke,
-            )
-            painter.restore()
+            # Live shape preview while dragging
+            if (
+                self._is_drawing
+                and self._start_point
+                and self._current_point
+                and self.current_tool in ("Rectangle", "Ellipse", "Arrow")
+            ):
+                painter.save()
+                painter.setClipRect(drect)
+                scale_x = drect.width() / float(self._img_w)
+                scale_y = drect.height() / float(self._img_h)
+                painter.translate(drect.x(), drect.y())
+                painter.scale(scale_x, scale_y)
+                stroke = max(1.0, float(self.thickness) * self._get_image_scale())
+                self._draw_shape(
+                    painter,
+                    self.current_tool,
+                    self._start_point,
+                    self._current_point,
+                    self.current_color,
+                    stroke,
+                )
+                painter.restore()
 
-        # Selection bounding box and corner handles for "Select" tool
-        if self.current_tool == "Select" and self.selected_item and (self.selected_item in self.items):
-            brect = self.selected_item.get_bounding_rect()
-            scale_x = drect.width() / float(self._img_w)
-            scale_y = drect.height() / float(self._img_h)
-            w_rect = QRectF(
-                drect.x() + brect.x() * scale_x,
-                drect.y() + brect.y() * scale_y,
-                brect.width() * scale_x,
-                brect.height() * scale_y,
-            )
-            painter.save()
-            sel_pen = QPen(QColor(0, 122, 255), 1.5, Qt.PenStyle.DashLine)
-            painter.setPen(sel_pen)
-            painter.setBrush(QBrush(QColor(0, 122, 255, 18)))
-            painter.drawRect(w_rect)
+            # Selection bounding box and corner handles for "Select" tool
+            if self.current_tool == "Select" and self.selected_item and (self.selected_item in self.items):
+                brect = self.selected_item.get_bounding_rect()
+                scale_x = drect.width() / float(self._img_w)
+                scale_y = drect.height() / float(self._img_h)
+                w_rect = QRectF(
+                    drect.x() + brect.x() * scale_x,
+                    drect.y() + brect.y() * scale_y,
+                    brect.width() * scale_x,
+                    brect.height() * scale_y,
+                )
+                painter.save()
+                sel_pen = QPen(QColor(0, 122, 255), 1.5, Qt.PenStyle.DashLine)
+                painter.setPen(sel_pen)
+                painter.setBrush(QBrush(QColor(0, 122, 255, 18)))
+                painter.drawRect(w_rect)
 
-            # Draw corner handles
-            handle_size = 6.0
-            handle_half = handle_size / 2.0
-            handle_pen = QPen(QColor(0, 122, 255), 1.0)
-            handle_brush = QBrush(QColor(255, 255, 255))
-            painter.setPen(handle_pen)
-            painter.setBrush(handle_brush)
-            for pt in [
-                w_rect.topLeft(),
-                w_rect.topRight(),
-                w_rect.bottomLeft(),
-                w_rect.bottomRight(),
-            ]:
-                painter.drawRect(QRectF(pt.x() - handle_half, pt.y() - handle_half, handle_size, handle_size))
-            painter.restore()
+                # Draw corner handles
+                handle_size = 6.0
+                handle_half = handle_size / 2.0
+                handle_pen = QPen(QColor(0, 122, 255), 1.0)
+                handle_brush = QBrush(QColor(255, 255, 255))
+                painter.setPen(handle_pen)
+                painter.setBrush(handle_brush)
+                for pt in [
+                    w_rect.topLeft(),
+                    w_rect.topRight(),
+                    w_rect.bottomLeft(),
+                    w_rect.bottomRight(),
+                ]:
+                    painter.drawRect(QRectF(pt.x() - handle_half, pt.y() - handle_half, handle_size, handle_size))
+                painter.restore()
+        except Exception as e:
+            print(f"[QuickDrop ERROR] Annotate paintEvent: {e}")
+            traceback.print_exc()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            img_pt = self._widget_to_image_coords(event.position())
-            if img_pt is None:
-                event.accept()
-                return
+        try:
+            if event.button() == Qt.MouseButton.LeftButton:
+                img_pt = self._widget_to_image_coords(event.position())
+                if img_pt is None:
+                    event.accept()
+                    return
 
-            if self.current_tool == "Select":
-                scale = self._get_image_scale()
-                clicked_item = None
-                for item in reversed(self.items):
-                    if item.contains(img_pt, scale):
-                        clicked_item = item
-                        break
+                if self.current_tool == "Select":
+                    scale = self._get_image_scale()
+                    clicked_item = None
+                    for item in reversed(self.items):
+                        try:
+                            if item.contains(img_pt, scale):
+                                clicked_item = item
+                                break
+                        except Exception as item_err:
+                            print(f"[QuickDrop ERROR] Error checking item.contains in mousePressEvent: {item_err}")
+                            continue
 
-                if clicked_item is not None:
-                    self.selected_item = clicked_item
-                    self._is_dragging_item = True
-                    self._drag_last_img_pt = img_pt
-                    self._item_has_moved = False
-                    self.setCursor(Qt.CursorShape.SizeAllCursor)
+                    if clicked_item is not None:
+                        self.selected_item = clicked_item
+                        self._is_dragging_item = True
+                        self._drag_last_img_pt = img_pt
+                        self._item_has_moved = False
+                        self.setCursor(Qt.CursorShape.SizeAllCursor)
+                    else:
+                        self.selected_item = None
+                        self._is_dragging_item = False
+                        self.setCursor(Qt.CursorShape.ArrowCursor)
+
+                    self.update()
+                    event.accept()
+                    return
+
+                if self.current_tool == "Text":
+                    text, ok = QInputDialog.getText(
+                        self,
+                        "Add Text Annotation",
+                        "Enter annotation text:",
+                        QLineEdit.EchoMode.Normal,
+                        "",
+                    )
+                    if ok and text.strip():
+                        self._save_undo_state()
+                        scale = self._get_image_scale()
+                        base_font_size = max(12, int(self.thickness * 1.5 + 8))
+                        effective_font = max(10, int(base_font_size * scale))
+
+                        font = QFont("-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", effective_font)
+                        font.setBold(True)
+                        fm = QFontMetrics(font)
+                        draw_y = max(float(fm.ascent()), img_pt.y())
+                        text_item = TextAnnotationItem(QPointF(img_pt.x(), draw_y), text.strip(), font, self.current_color)
+                        self.items.append(text_item)
+                        self._render_all_items()
+                        self.update()
+                    event.accept()
+                    return
+
+                self._is_drawing = True
+                self._start_point = img_pt
+                self._current_point = img_pt
+
+                if self.current_tool == "Pen":
+                    self._save_undo_state()
+                    stroke = max(1.0, float(self.thickness) * self._get_image_scale())
+                    self._current_pen_points = [img_pt]
+                    self._current_pen_item = PenStrokeAnnotationItem(self._current_pen_points, self.current_color, stroke)
+                    self.items.append(self._current_pen_item)
+                    self.selected_item = None
+                    self._render_all_items()
+                    self.update()
                 else:
                     self.selected_item = None
-                    self._is_dragging_item = False
-                    self.setCursor(Qt.CursorShape.ArrowCursor)
-
-                self.update()
-                event.accept()
-                return
-
-            if self.current_tool == "Text":
-                text, ok = QInputDialog.getText(
-                    self,
-                    "Add Text Annotation",
-                    "Enter annotation text:",
-                    QLineEdit.EchoMode.Normal,
-                    "",
-                )
-                if ok and text.strip():
-                    self._save_undo_state()
-                    scale = self._get_image_scale()
-                    base_font_size = max(12, int(self.thickness * 1.5 + 8))
-                    effective_font = max(10, int(base_font_size * scale))
-
-                    font = QFont("-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", effective_font)
-                    font.setBold(True)
-                    fm = QFontMetrics(font)
-                    draw_y = max(float(fm.ascent()), img_pt.y())
-                    text_item = TextAnnotationItem(QPointF(img_pt.x(), draw_y), text.strip(), font, self.current_color)
-                    self.items.append(text_item)
-                    self._render_all_items()
                     self.update()
+
                 event.accept()
                 return
-
-            self._is_drawing = True
-            self._start_point = img_pt
-            self._current_point = img_pt
-
-            if self.current_tool == "Pen":
-                self._save_undo_state()
-                stroke = max(1.0, float(self.thickness) * self._get_image_scale())
-                self._current_pen_points = [img_pt]
-                self._current_pen_item = PenStrokeAnnotationItem(self._current_pen_points, self.current_color, stroke)
-                self.items.append(self._current_pen_item)
-                self.selected_item = None
-                self._render_all_items()
-                self.update()
-            else:
-                self.selected_item = None
-                self.update()
-
+            super().mousePressEvent(event)
+        except Exception as e:
+            print(f"[QuickDrop ERROR] Annotate mousePressEvent: {e}")
+            traceback.print_exc()
             event.accept()
-            return
-        super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
-        img_pt = self._widget_to_image_coords(event.position())
+        try:
+            img_pt = self._widget_to_image_coords(event.position())
 
-        if self.current_tool == "Select":
-            if img_pt is None:
-                event.accept()
-                return
+            if self.current_tool == "Select":
+                if img_pt is None:
+                    event.accept()
+                    return
 
-            if (event.buttons() & Qt.MouseButton.LeftButton) and self._is_dragging_item and self.selected_item:
-                dx = img_pt.x() - self._drag_last_img_pt.x()
-                dy = img_pt.y() - self._drag_last_img_pt.y()
-                if dx != 0.0 or dy != 0.0:
-                    if not self._item_has_moved:
-                        self._save_undo_state()
-                        self._item_has_moved = True
-                    self.selected_item.translate(dx, dy)
-                    self._drag_last_img_pt = img_pt
-                    self._render_all_items()
-                    self.update()
-            else:
-                scale = self._get_image_scale()
-                hovered = None
-                for item in reversed(self.items):
-                    if item.contains(img_pt, scale):
-                        hovered = item
-                        break
-                if hovered is not None:
-                    self.setCursor(Qt.CursorShape.SizeAllCursor)
+                if (event.buttons() & Qt.MouseButton.LeftButton) and self._is_dragging_item and self.selected_item:
+                    dx = img_pt.x() - self._drag_last_img_pt.x()
+                    dy = img_pt.y() - self._drag_last_img_pt.y()
+                    if dx != 0.0 or dy != 0.0:
+                        if not self._item_has_moved:
+                            self._save_undo_state()
+                            self._item_has_moved = True
+                        self.selected_item.translate(dx, dy)
+                        self._drag_last_img_pt = img_pt
+                        self._render_all_items()
+                        self.update()
                 else:
-                    self.setCursor(Qt.CursorShape.ArrowCursor)
+                    scale = self._get_image_scale()
+                    hovered = None
+                    for item in reversed(self.items):
+                        try:
+                            if item.contains(img_pt, scale):
+                                hovered = item
+                                break
+                        except Exception as item_err:
+                            print(f"[QuickDrop ERROR] Error checking item.contains in mouseMoveEvent: {item_err}")
+                            continue
+                    if hovered is not None:
+                        self.setCursor(Qt.CursorShape.SizeAllCursor)
+                    else:
+                        self.setCursor(Qt.CursorShape.ArrowCursor)
 
-            event.accept()
-            return
-
-        if (event.buttons() & Qt.MouseButton.LeftButton) and self._is_drawing:
-            if img_pt is None:
                 event.accept()
                 return
 
-            if self.current_tool == "Pen":
-                if hasattr(self, "_current_pen_points") and self._current_pen_points:
-                    self._current_pen_points.append(img_pt)
-                    self._current_pen_item.points = self._current_pen_points
-                    painter = QPainter(self.drawing_layer)
-                    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-                    stroke = max(1.0, float(self.thickness) * self._get_image_scale())
-                    pen = QPen(
-                        self.current_color,
-                        stroke,
-                        Qt.PenStyle.SolidLine,
-                        Qt.PenCapStyle.RoundCap,
-                        Qt.PenJoinStyle.RoundJoin,
-                    )
-                    painter.setPen(pen)
-                    painter.drawLine(self._current_pen_points[-2], img_pt)
-                    painter.end()
+            if (event.buttons() & Qt.MouseButton.LeftButton) and self._is_drawing:
+                if img_pt is None:
+                    event.accept()
+                    return
+
+                if self.current_tool == "Pen":
+                    if hasattr(self, "_current_pen_points") and self._current_pen_points:
+                        self._current_pen_points.append(img_pt)
+                        if self._current_pen_item:
+                            self._current_pen_item.points = self._current_pen_points
+                        painter = QPainter(self.drawing_layer)
+                        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                        stroke = max(1.0, float(self.thickness) * self._get_image_scale())
+                        pen = QPen(
+                            self.current_color,
+                            stroke,
+                            Qt.PenStyle.SolidLine,
+                            Qt.PenCapStyle.RoundCap,
+                            Qt.PenJoinStyle.RoundJoin,
+                        )
+                        painter.setPen(pen)
+                        painter.drawLine(self._current_pen_points[-2], img_pt)
+                        painter.end()
+                        self.update()
+                else:
+                    self._current_point = img_pt
                     self.update()
-            else:
-                self._current_point = img_pt
-                self.update()
 
+                event.accept()
+                return
+
+            super().mouseMoveEvent(event)
+        except Exception as e:
+            print(f"[QuickDrop ERROR] Annotate mouseMoveEvent: {e}")
+            traceback.print_exc()
             event.accept()
-            return
-
-        super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            if self.current_tool == "Select":
-                if self._is_dragging_item:
-                    self._is_dragging_item = False
-                    self._render_all_items()
+        try:
+            if event.button() == Qt.MouseButton.LeftButton:
+                if self.current_tool == "Select":
+                    if self._is_dragging_item:
+                        self._is_dragging_item = False
+                        self._render_all_items()
+                        self.update()
+                    img_pt = self._widget_to_image_coords(event.position())
+                    if img_pt is not None:
+                        scale = self._get_image_scale()
+                        hovered = False
+                        for item in self.items:
+                            try:
+                                if item.contains(img_pt, scale):
+                                    hovered = True
+                                    break
+                            except Exception:
+                                pass
+                        self.setCursor(Qt.CursorShape.SizeAllCursor if hovered else Qt.CursorShape.ArrowCursor)
+                    event.accept()
+                    return
+
+                if self._is_drawing:
+                    img_pt = self._widget_to_image_coords(event.position())
+                    if img_pt is not None:
+                        self._current_point = img_pt
+
+                    if self.current_tool in ("Rectangle", "Ellipse", "Arrow"):
+                        if self._start_point and self._current_point:
+                            if math.hypot(self._current_point.x() - self._start_point.x(), self._current_point.y() - self._start_point.y()) > 2.0:
+                                self._save_undo_state()
+                                stroke = max(1.0, float(self.thickness) * self._get_image_scale())
+                                if self.current_tool == "Rectangle":
+                                    rect = QRectF(
+                                        min(self._start_point.x(), self._current_point.x()),
+                                        min(self._start_point.y(), self._current_point.y()),
+                                        abs(self._current_point.x() - self._start_point.x()),
+                                        abs(self._current_point.y() - self._start_point.y()),
+                                    )
+                                    new_item = RectangleAnnotationItem(rect, self.current_color, stroke)
+                                elif self.current_tool == "Ellipse":
+                                    rect = QRectF(
+                                        min(self._start_point.x(), self._current_point.x()),
+                                        min(self._start_point.y(), self._current_point.y()),
+                                        abs(self._current_point.x() - self._start_point.x()),
+                                        abs(self._current_point.y() - self._start_point.y()),
+                                    )
+                                    new_item = EllipseAnnotationItem(rect, self.current_color, stroke)
+                                else:  # Arrow
+                                    new_item = ArrowAnnotationItem(self._start_point, self._current_point, self.current_color, stroke)
+
+                                self.items.append(new_item)
+                                self._render_all_items()
+
+                    self._is_drawing = False
+                    self._start_point = None
+                    self._current_point = None
+                    self._current_pen_points = []
+                    self._current_pen_item = None
                     self.update()
-                img_pt = self._widget_to_image_coords(event.position())
-                if img_pt is not None:
-                    scale = self._get_image_scale()
-                    hovered = any(item.contains(img_pt, scale) for item in self.items)
-                    self.setCursor(Qt.CursorShape.SizeAllCursor if hovered else Qt.CursorShape.ArrowCursor)
-                event.accept()
-                return
+                    event.accept()
+                    return
 
-            if self._is_drawing:
-                img_pt = self._widget_to_image_coords(event.position())
-                if img_pt is not None:
-                    self._current_point = img_pt
-
-                if self.current_tool in ("Rectangle", "Ellipse", "Arrow"):
-                    if self._start_point and self._current_point:
-                        if math.hypot(self._current_point.x() - self._start_point.x(), self._current_point.y() - self._start_point.y()) > 2.0:
-                            self._save_undo_state()
-                            stroke = max(1.0, float(self.thickness) * self._get_image_scale())
-                            if self.current_tool == "Rectangle":
-                                rect = QRectF(
-                                    min(self._start_point.x(), self._current_point.x()),
-                                    min(self._start_point.y(), self._current_point.y()),
-                                    abs(self._current_point.x() - self._start_point.x()),
-                                    abs(self._current_point.y() - self._start_point.y()),
-                                )
-                                new_item = RectangleAnnotationItem(rect, self.current_color, stroke)
-                            elif self.current_tool == "Ellipse":
-                                rect = QRectF(
-                                    min(self._start_point.x(), self._current_point.x()),
-                                    min(self._start_point.y(), self._current_point.y()),
-                                    abs(self._current_point.x() - self._start_point.x()),
-                                    abs(self._current_point.y() - self._start_point.y()),
-                                )
-                                new_item = EllipseAnnotationItem(rect, self.current_color, stroke)
-                            else:  # Arrow
-                                new_item = ArrowAnnotationItem(self._start_point, self._current_point, self.current_color, stroke)
-
-                            self.items.append(new_item)
-                            self._render_all_items()
-
-                self._is_drawing = False
-                self._start_point = None
-                self._current_point = None
-                self._current_pen_points = []
-                self._current_pen_item = None
-                self.update()
-                event.accept()
-                return
-
-        super().mouseReleaseEvent(event)
+            super().mouseReleaseEvent(event)
+        except Exception as e:
+            print(f"[QuickDrop ERROR] Annotate mouseReleaseEvent: {e}")
+            traceback.print_exc()
+            event.accept()
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
-        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
-            if self.current_tool == "Select" and self.selected_item and (self.selected_item in self.items):
-                self._save_undo_state()
-                self.items.remove(self.selected_item)
-                self.selected_item = None
-                self._render_all_items()
-                self.update()
-                event.accept()
-                return
-        super().keyPressEvent(event)
+        try:
+            if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+                if self.current_tool == "Select" and self.selected_item and (self.selected_item in self.items):
+                    self._save_undo_state()
+                    self.items.remove(self.selected_item)
+                    self.selected_item = None
+                    self._render_all_items()
+                    self.update()
+                    event.accept()
+                    return
+            super().keyPressEvent(event)
+        except Exception as e:
+            print(f"[QuickDrop ERROR] Annotate keyPressEvent: {e}")
+            traceback.print_exc()
+            event.accept()
 
 
 class AnnotateDialog(QDialog):
@@ -6372,70 +6431,110 @@ class AnnotateDialog(QDialog):
         try:
             dir_name = os.path.dirname(os.path.abspath(self.file_path))
             base_name, ext = os.path.splitext(os.path.basename(self.file_path))
-            output_path = os.path.join(dir_name, f"{base_name}_annotated{ext}")
-
-            if os.path.abspath(output_path) == os.path.abspath(self.file_path):
-                output_path = os.path.join(dir_name, f"{base_name}_annotated_1{ext}")
+            counter = 1
+            candidate = os.path.join(dir_name, f"{base_name}_annotated_{counter}{ext}")
+            while os.path.exists(candidate):
+                counter += 1
+                candidate = os.path.join(dir_name, f"{base_name}_annotated_{counter}{ext}")
+            output_path = candidate
 
             full_pixmap = QPixmap(self.file_path)
+            if full_pixmap.isNull():
+                raise RuntimeError(f"Could not load image file '{self.file_path}'")
+
             painter = QPainter(full_pixmap)
+            if not painter.isActive():
+                raise RuntimeError("Could not initialize QPainter for rendering annotations")
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             self.canvas._render_all_items()
             painter.drawPixmap(0, 0, self.canvas.drawing_layer)
             painter.end()
 
             ext_lower = ext.lower()
+            saved = False
             if ext_lower in (".jpg", ".jpeg"):
-                full_pixmap.save(output_path, "JPEG", 95)
+                saved = full_pixmap.save(output_path, "JPEG", 95)
             elif ext_lower == ".png":
-                full_pixmap.save(output_path, "PNG")
+                saved = full_pixmap.save(output_path, "PNG")
             elif ext_lower == ".webp":
-                full_pixmap.save(output_path, "WEBP", 95)
+                saved = full_pixmap.save(output_path, "WEBP", 95)
+            elif ext_lower == ".bmp":
+                saved = full_pixmap.save(output_path, "BMP")
             else:
-                full_pixmap.save(output_path)
+                saved = full_pixmap.save(output_path)
+
+            if not saved:
+                raise RuntimeError(f"Failed to save image to '{output_path}'")
 
             print(f"[QuickDrop] Annotated '{self.file_path}' -> '{output_path}'")
+            if self.parent() and hasattr(self.parent(), "page"):
+                success_msg = f"Saved annotated image: {os.path.basename(output_path)}"
+                self.parent().page().runJavaScript(
+                    f"if (window.showToast) window.showToast({json.dumps(success_msg)}, 'success');"
+                )
             self.accept()
         except Exception as e:
             print(f"[QuickDrop ERROR] Annotate error: {e}")
+            traceback.print_exc()
+            if self.parent() and hasattr(self.parent(), "page"):
+                err_msg = f"Failed to save annotation: {e}"
+                self.parent().page().runJavaScript(
+                    f"if (window.showToast) window.showToast({json.dumps(err_msg)}, 'error');"
+                )
             self.reject()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            child = self.childAt(event.position().toPoint())
-            if child is not None and (
-                child is self.canvas
-                or self.canvas.isAncestorOf(child)
-                or child is self.toolbar_frame
-                or self.toolbar_frame.isAncestorOf(child)
-            ):
-                return
-            self._drag_start_pos = (
-                event.globalPosition().toPoint() - self.frameGeometry().topLeft()
-            )
-            event.accept()
-        else:
-            super().mousePressEvent(event)
+        try:
+            if event.button() == Qt.MouseButton.LeftButton:
+                child = self.childAt(event.position().toPoint())
+                if child is not None and (
+                    child is self.canvas
+                    or self.canvas.isAncestorOf(child)
+                    or child is self.toolbar_frame
+                    or self.toolbar_frame.isAncestorOf(child)
+                ):
+                    return
+                self._drag_start_pos = (
+                    event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+                )
+                event.accept()
+            else:
+                super().mousePressEvent(event)
+        except Exception as e:
+            print(f"[QuickDrop ERROR] AnnotateDialog mousePressEvent: {e}")
+            traceback.print_exc()
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
-        if (
-            event.buttons() == Qt.MouseButton.LeftButton
-            and self._drag_start_pos is not None
-        ):
-            self.move(event.globalPosition().toPoint() - self._drag_start_pos)
-            event.accept()
-        else:
-            super().mouseMoveEvent(event)
+        try:
+            if (
+                event.buttons() == Qt.MouseButton.LeftButton
+                and self._drag_start_pos is not None
+            ):
+                self.move(event.globalPosition().toPoint() - self._drag_start_pos)
+                event.accept()
+            else:
+                super().mouseMoveEvent(event)
+        except Exception as e:
+            print(f"[QuickDrop ERROR] AnnotateDialog mouseMoveEvent: {e}")
+            traceback.print_exc()
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
-        self._drag_start_pos = None
-        super().mouseReleaseEvent(event)
+        try:
+            self._drag_start_pos = None
+            super().mouseReleaseEvent(event)
+        except Exception as e:
+            print(f"[QuickDrop ERROR] AnnotateDialog mouseReleaseEvent: {e}")
+            traceback.print_exc()
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
-        if event.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Q):
-            self.reject()
-        else:
-            super().keyPressEvent(event)
+        try:
+            if event.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Q):
+                self.reject()
+            else:
+                super().keyPressEvent(event)
+        except Exception as e:
+            print(f"[QuickDrop ERROR] AnnotateDialog keyPressEvent: {e}")
+            traceback.print_exc()
 
 
 _CALC_OPERATORS = {
@@ -11146,6 +11245,22 @@ class QuickDropBridge(QObject):
             return
         self.window.open_file_dialog(action_name)
 
+    @QtCore.pyqtSlot(str)
+    def open_annotate_dialog(self, file_path: str) -> None:
+        """Slot to open the Annotate dialog safely for a given image file path."""
+        try:
+            if not file_path:
+                return
+            if file_path.startswith("file://") or file_path.startswith("file:"):
+                local_p = QUrl(file_path).toLocalFile()
+                if local_p:
+                    file_path = local_p
+            abs_p = os.path.abspath(file_path)
+            self.window.process_dropped_files("ANNOTATE", [abs_p])
+        except Exception as e:
+            print(f"[QuickDrop ERROR] open_annotate_dialog: {e}")
+            traceback.print_exc()
+
 
 class GlobalHotkeyEmitter(QObject):
     """Thread-safe signal dispatcher bridging background pynput callbacks to the Qt main thread."""
@@ -11538,14 +11653,30 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
                 )
         elif act_upper == "ANNOTATE":
             for path in file_paths:
-                dialog = AnnotateDialog(path, self)
-                dialog.show()
-                self._dialogs.append(dialog)
-                dialog.finished.connect(
-                    lambda _, d=dialog: self._dialogs.remove(d)
-                    if d in self._dialogs
-                    else None
-                )
+                a_type = detect_annotate_type(path)
+                if a_type == "unsupported":
+                    err_msg = "Unsupported file type. Annotate only supports image files."
+                    print(f"[QuickDrop] {err_msg} ({path})")
+                    self.page().runJavaScript(
+                        f"if (window.showToast) window.showToast({json.dumps(err_msg)}, 'error');"
+                    )
+                    continue
+                try:
+                    dialog = AnnotateDialog(path, self)
+                    dialog.show()
+                    self._dialogs.append(dialog)
+                    dialog.finished.connect(
+                        lambda _, d=dialog: self._dialogs.remove(d)
+                        if d in self._dialogs
+                        else None
+                    )
+                except Exception as e:
+                    print(f"[QuickDrop ERROR] Failed to open AnnotateDialog: {e}")
+                    traceback.print_exc()
+                    err_msg = f"Failed to open Annotate tool: {e}"
+                    self.page().runJavaScript(
+                        f"if (window.showToast) window.showToast({json.dumps(err_msg)}, 'error');"
+                    )
         elif act_upper == "CALC":
             self._open_calc()
         elif act_upper == "TIMER":
@@ -11620,7 +11751,11 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
                 "Videos (*.mp4 *.mkv *.mov *.webm *.avi);;"
                 "All Files (*.*);;All Files (*)"
             )
-        elif act_upper in ("EDIT", "ANNOTATE", "COLOR", "OCR", "AI DETECT", "AI_DETECT"):
+        elif act_upper == "ANNOTATE":
+            file_filter = (
+                "Images (*.png *.jpg *.jpeg *.webp *.bmp);;All Files (*.*);;All Files (*)"
+            )
+        elif act_upper in ("EDIT", "COLOR", "OCR", "AI DETECT", "AI_DETECT"):
             file_filter = (
                 "Images (*.png *.jpg *.jpeg *.webp *.bmp *.tiff *.tif *.heic *.avif);;All Files (*.*);;All Files (*)"
             )
