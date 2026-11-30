@@ -4280,6 +4280,36 @@ class WatermarkDialog(QDialog):
             super().keyPressEvent(event)
 
 
+REDACT_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+REDACT_VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".webm", ".avi"}
+
+
+def detect_redact_type(path: str) -> str:
+    """Returns 'image', 'video', or 'unsupported' based on file extension."""
+    if not path:
+        return "unsupported"
+    clean = path.split("?")[0].split("#")[0]
+    _, ext = os.path.splitext(clean.lower())
+    if ext in REDACT_IMAGE_EXTS:
+        return "image"
+    if ext in REDACT_VIDEO_EXTS:
+        return "video"
+    return "unsupported"
+
+
+def get_unique_redact_output_path(input_path: str, is_video: bool = False) -> str:
+    """Generates a non-conflicting output filename like photo_redacted_1.png or video_redacted_1.mp4."""
+    dir_name = os.path.dirname(os.path.abspath(input_path))
+    base_name, ext = os.path.splitext(os.path.basename(input_path))
+    target_ext = ".mp4" if is_video else (ext if ext else ".png")
+    counter = 1
+    candidate = os.path.join(dir_name, f"{base_name}_redacted_{counter}{target_ext}")
+    while os.path.exists(candidate):
+        counter += 1
+        candidate = os.path.join(dir_name, f"{base_name}_redacted_{counter}{target_ext}")
+    return candidate
+
+
 class RedactCanvasWidget(QWidget):
     """Interactive canvas allowing the user to actively drag a rectangle to redact with real-time live preview."""
 
@@ -4593,9 +4623,9 @@ class RedactDialog(QDialog):
         header_layout.addWidget(close_btn)
         layout.addLayout(header_layout)
 
-        info_label = QLabel("Click and drag on the image to draw a redaction box:")
+        info_label = QLabel("Click and drag to draw redaction boxes over sensitive areas.")
         info_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        info_label.setStyleSheet("color: #666666; font-size: 11px; margin-top: -4px;")
+        info_label.setStyleSheet("color: #666666; font-size: 11px; margin-top: 4px; line-height: 1.4;")
         layout.addWidget(info_label)
 
         # Canvas preview
@@ -8960,10 +8990,15 @@ class QuickDropBridge(QObject):
         self._active_watermark_processes: dict[str, QProcess] = {}
         self._wm_preview_thumbs: dict[str, str] = {}
         self._active_wm_thumb_processes: dict[str, QProcess] = {}
+        self._active_redact_processes: dict[str, QProcess] = {}
+        self._redact_preview_thumbs: dict[str, str] = {}
+        self._active_redact_thumb_processes: dict[str, QProcess] = {}
         import atexit
         atexit.register(self.cleanup_preview_proxy)
         atexit.register(self.cleanup_watermark_processes)
         atexit.register(self.cleanup_watermark_preview)
+        atexit.register(self.cleanup_redact_processes)
+        atexit.register(self.cleanup_redact_preview)
 
     @QtCore.pyqtSlot(bool)
     def setModalOpen(self, open_state: bool) -> None:
@@ -9851,6 +9886,553 @@ class QuickDropBridge(QObject):
             )
             return resp_json
 
+    def cleanup_redact_processes(self) -> None:
+        """Kills active redact QProcesses upon application exit."""
+        for path, proc in list(self._active_redact_processes.items()):
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        self._active_redact_processes.clear()
+
+    @QtCore.pyqtSlot(str)
+    @QtCore.pyqtSlot()
+    def cleanup_redact_preview(self, file_path: str = "") -> None:
+        """Cleans up temporary redact preview thumbnail files and active processes."""
+        if file_path:
+            if file_path.startswith("file://") or file_path.startswith("file:"):
+                local_p = QUrl(file_path).toLocalFile()
+                if local_p:
+                    file_path = local_p
+            file_path = os.path.abspath(file_path)
+            active_p = self._active_redact_thumb_processes.pop(file_path, None)
+            if active_p:
+                try:
+                    active_p.kill()
+                except Exception:
+                    pass
+            thumb_path = self._redact_preview_thumbs.pop(file_path, None)
+            if thumb_path and os.path.exists(thumb_path):
+                try:
+                    os.remove(thumb_path)
+                    print(f"[QuickDrop] Cleaned up redact preview thumb: {thumb_path}")
+                except OSError:
+                    pass
+        else:
+            for fp, ap in list(self._active_redact_thumb_processes.items()):
+                try:
+                    ap.kill()
+                except Exception:
+                    pass
+            self._active_redact_thumb_processes.clear()
+            for fp, tp in list(self._redact_preview_thumbs.items()):
+                if tp and os.path.exists(tp):
+                    try:
+                        os.remove(tp)
+                        print(f"[QuickDrop] Cleaned up redact preview thumb: {tp}")
+                    except OSError:
+                        pass
+            self._redact_preview_thumbs.clear()
+
+    @QtCore.pyqtSlot(str)
+    def extract_video_redact_preview(self, file_path: str) -> None:
+        """Extracts a single preview frame from a video file into /tmp via QProcess."""
+        if file_path.startswith("file://") or file_path.startswith("file:"):
+            local_p = QUrl(file_path).toLocalFile()
+            if local_p:
+                file_path = local_p
+        file_path = os.path.abspath(file_path)
+
+        existing_thumb = self._redact_preview_thumbs.get(file_path)
+        if existing_thumb and os.path.exists(existing_thumb) and os.path.getsize(existing_thumb) > 0:
+            thumb_url = QUrl.fromLocalFile(existing_thumb).toString()
+            self.window.page().runJavaScript(
+                f"if (window.setRedactPreviewImage) window.setRedactPreviewImage({json.dumps(thumb_url)});"
+            )
+            return
+
+        old_proc = self._active_redact_thumb_processes.pop(file_path, None)
+        if old_proc:
+            try:
+                old_proc.kill()
+            except Exception:
+                pass
+
+        temp_dir = "/tmp" if os.path.isdir("/tmp") else tempfile.gettempdir()
+        fd, output_thumb_path = tempfile.mkstemp(suffix=".jpg", prefix="quickdrop_redact_thumb_", dir=temp_dir)
+        os.close(fd)
+        self._redact_preview_thumbs[file_path] = output_thumb_path
+
+        proc = QProcess(self)
+        self._active_redact_thumb_processes[file_path] = proc
+
+        proc_env = QtCore.QProcessEnvironment.systemEnvironment()
+        proc_env.insert("OMP_NUM_THREADS", "1")
+        proc_env.insert("OPENBLAS_NUM_THREADS", "1")
+        proc_env.insert("MKL_NUM_THREADS", "1")
+        proc_env.insert("TBB_NUM_THREADS", "1")
+        proc_env.insert("NUMBA_DISABLE_JIT", "1")
+        proc.setProcessEnvironment(proc_env)
+
+        args = [
+            "-y",
+            "-ss", "00:00:00.5",
+            "-i", file_path,
+            "-vframes", "1",
+            "-q:v", "2",
+            output_thumb_path
+        ]
+
+        def on_thumb_finished(exit_code: int, exit_status) -> None:
+            if self._active_redact_thumb_processes.get(file_path) is not proc:
+                return
+            self._active_redact_thumb_processes.pop(file_path, None)
+
+            try:
+                out_size = os.path.getsize(output_thumb_path) if os.path.exists(output_thumb_path) else 0
+                if exit_code == 0 and out_size > 0:
+                    thumb_url = QUrl.fromLocalFile(output_thumb_path).toString()
+                    print(f"[QuickDrop] Redact video frame extracted: {output_thumb_path} ({out_size} bytes)")
+                    self.window.page().runJavaScript(
+                        f"if (window.setRedactPreviewImage) window.setRedactPreviewImage({json.dumps(thumb_url)});"
+                    )
+                else:
+                    # Fallback with -ss 00:00:00 if 00:00:00.5 failed (e.g. video shorter than 0.5s)
+                    fallback_args = [
+                        "-y",
+                        "-ss", "00:00:00",
+                        "-i", file_path,
+                        "-vframes", "1",
+                        "-q:v", "2",
+                        output_thumb_path
+                    ]
+                    fb_proc = QProcess(self)
+                    self._active_redact_thumb_processes[file_path] = fb_proc
+                    fb_proc.setProcessEnvironment(proc_env)
+
+                    def on_fb_finished(fb_code: int, fb_status):
+                        if self._active_redact_thumb_processes.get(file_path) is not fb_proc:
+                            return
+                        self._active_redact_thumb_processes.pop(file_path, None)
+                        fb_size = os.path.getsize(output_thumb_path) if os.path.exists(output_thumb_path) else 0
+                        if fb_code == 0 and fb_size > 0:
+                            thumb_url = QUrl.fromLocalFile(output_thumb_path).toString()
+                            print(f"[QuickDrop] Redact fallback video frame extracted: {output_thumb_path} ({fb_size} bytes)")
+                            self.window.page().runJavaScript(
+                                f"if (window.setRedactPreviewImage) window.setRedactPreviewImage({json.dumps(thumb_url)});"
+                            )
+                        else:
+                            raw_err = bytes(fb_proc.readAllStandardError()).decode("utf-8", errors="replace")
+                            print(f"[QuickDrop ERROR] Redact video frame extraction failed (code {fb_code}): {raw_err.strip()}")
+                            self.window.page().runJavaScript(
+                                "if (window.onRedactPreviewError) window.onRedactPreviewError();"
+                            )
+                        fb_proc.deleteLater()
+
+                    def on_fb_error(fb_err):
+                        if self._active_redact_thumb_processes.get(file_path) is not fb_proc:
+                            return
+                        self._active_redact_thumb_processes.pop(file_path, None)
+                        print(f"[QuickDrop ERROR] Redact fallback QProcess error: {fb_err}")
+                        self.window.page().runJavaScript(
+                            "if (window.onRedactPreviewError) window.onRedactPreviewError();"
+                        )
+                        fb_proc.deleteLater()
+
+                    fb_proc.finished.connect(on_fb_finished)
+                    fb_proc.errorOccurred.connect(on_fb_error)
+                    fb_proc.start("ffmpeg", fallback_args)
+            except Exception as e:
+                print(f"[QuickDrop ERROR] in on_thumb_finished (redact): {e}")
+                self.window.page().runJavaScript(
+                    "if (window.onRedactPreviewError) window.onRedactPreviewError();"
+                )
+            finally:
+                proc.deleteLater()
+
+        def on_thumb_error(err) -> None:
+            if self._active_redact_thumb_processes.get(file_path) is not proc:
+                return
+            self._active_redact_thumb_processes.pop(file_path, None)
+            print(f"[QuickDrop ERROR] Redact preview QProcess error: {err}")
+            self.window.page().runJavaScript(
+                "if (window.onRedactPreviewError) window.onRedactPreviewError();"
+            )
+            proc.deleteLater()
+
+        proc.finished.connect(on_thumb_finished)
+        proc.errorOccurred.connect(on_thumb_error)
+
+        timer = QTimer(proc)
+        timer.setSingleShot(True)
+        def on_timeout():
+            if self._active_redact_thumb_processes.get(file_path) is proc:
+                print(f"[QuickDrop] Redact thumb generation timed out for {file_path}")
+                proc.kill()
+        timer.timeout.connect(on_timeout)
+        timer.start(15000)
+
+        print(f"[QuickDrop] Extracting redact video preview frame: ffmpeg {' '.join(args)}")
+        proc.start("ffmpeg", args)
+
+    @QtCore.pyqtSlot(str, str, int, str, result=str)
+    @QtCore.pyqtSlot(str, str, int, result=str)
+    @QtCore.pyqtSlot(str, str, result=str)
+    @QtCore.pyqtSlot(str, result=str)
+    def apply_redaction(
+        self,
+        file_path: str,
+        effect: str = "Blur",
+        intensity: int = 15,
+        boxes_json: str = "[]"
+    ) -> str:
+        """Applies Blur, Pixelate, or Blackout redaction to image (Pillow) or video (QProcess FFmpeg)."""
+        if file_path.startswith("file://") or file_path.startswith("file:"):
+            local_p = QUrl(file_path).toLocalFile()
+            if local_p:
+                file_path = local_p
+        file_path = os.path.abspath(file_path)
+
+        # Allow single JSON string payload if passed in file_path or effect
+        if file_path.startswith("{") and file_path.endswith("}"):
+            try:
+                data = json.loads(file_path)
+                file_path = data.get("file_path", "")
+                effect = data.get("effect", "Blur")
+                intensity = int(data.get("intensity", 15))
+                boxes_json = json.dumps(data.get("boxes", []))
+            except Exception:
+                pass
+        elif effect.startswith("{") and effect.endswith("}"):
+            try:
+                data = json.loads(effect)
+                effect = data.get("effect", "Blur")
+                intensity = int(data.get("intensity", 15))
+                boxes_json = json.dumps(data.get("boxes", []))
+            except Exception:
+                pass
+
+        r_type = detect_redact_type(file_path)
+        if r_type == "unsupported":
+            resp = {
+                "status": "error",
+                "message": "Unsupported file type. Redact only supports image and video files."
+            }
+            resp_json = json.dumps(resp, ensure_ascii=False)
+            self.window.page().runJavaScript(
+                f"if (window.handleRedactResponse) window.handleRedactResponse({resp_json});"
+            )
+            return resp_json
+
+        if not os.path.exists(file_path):
+            resp = {"status": "error", "message": f"Input file not found: {os.path.basename(file_path)}"}
+            resp_json = json.dumps(resp, ensure_ascii=False)
+            self.window.page().runJavaScript(
+                f"if (window.handleRedactResponse) window.handleRedactResponse({resp_json});"
+            )
+            return resp_json
+
+        boxes = []
+        if isinstance(boxes_json, str):
+            try:
+                boxes = json.loads(boxes_json)
+            except Exception:
+                boxes = []
+        elif isinstance(boxes_json, list):
+            boxes = boxes_json
+
+        if not boxes:
+            resp = {"status": "error", "message": "No redaction boxes provided."}
+            resp_json = json.dumps(resp, ensure_ascii=False)
+            self.window.page().runJavaScript(
+                f"if (window.handleRedactResponse) window.handleRedactResponse({resp_json});"
+            )
+            return resp_json
+
+        # ── Process Image Redaction with Pillow ──
+        if r_type == "image":
+            try:
+                out_path = get_unique_redact_output_path(file_path, is_video=False)
+                with Image.open(file_path) as img:
+                    img = ImageOps.exif_transpose(img)
+                    orig_mode = img.mode
+                    if orig_mode not in ("RGBA", "RGB", "L"):
+                        img = img.convert("RGBA")
+
+                    for b in boxes:
+                        bx = int(b.get("x", 0))
+                        by = int(b.get("y", 0))
+                        bw = int(b.get("w", 0))
+                        bh = int(b.get("h", 0))
+
+                        x1 = max(0, min(img.width - 1, bx))
+                        y1 = max(0, min(img.height - 1, by))
+                        x2 = max(x1 + 1, min(img.width, bx + bw))
+                        y2 = max(y1 + 1, min(img.height, by + bh))
+
+                        if x2 <= x1 or y2 <= y1:
+                            continue
+
+                        region = img.crop((x1, y1, x2, y2))
+                        if effect == "Blur":
+                            redacted = region.filter(ImageFilter.GaussianBlur(radius=max(1, intensity)))
+                        elif effect == "Pixelate":
+                            step = max(2, intensity)
+                            pw = max(1, region.width // step)
+                            ph = max(1, region.height // step)
+                            small = region.resize((pw, ph), Image.Resampling.NEAREST)
+                            redacted = small.resize((region.width, region.height), Image.Resampling.NEAREST)
+                        else:  # Blackout
+                            redacted = Image.new(region.mode, region.size, (0, 0, 0))
+
+                        img.paste(redacted, (x1, y1))
+
+                    ext_lower = os.path.splitext(out_path)[1].lower()
+                    if ext_lower in (".jpg", ".jpeg"):
+                        if img.mode not in ("RGB", "L"):
+                            img = img.convert("RGB")
+                        img.save(out_path, "JPEG", quality=95)
+                    elif ext_lower == ".png":
+                        img.save(out_path, "PNG", optimize=True)
+                    elif ext_lower == ".webp":
+                        img.save(out_path, "WEBP", quality=95)
+                    elif ext_lower == ".bmp":
+                        if img.mode not in ("RGB", "L"):
+                            img = img.convert("RGB")
+                        img.save(out_path, "BMP")
+                    else:
+                        fmt = getattr(img, "format", None) or "PNG"
+                        img.save(out_path, format=fmt)
+
+                print(f"[QuickDrop] Image redaction success: '{file_path}' -> '{out_path}'")
+                resp = {
+                    "status": "success",
+                    "output_path": out_path,
+                    "message": f"Redaction applied successfully! Saved to {os.path.basename(out_path)}"
+                }
+                resp_json = json.dumps(resp, ensure_ascii=False)
+                self.window.page().runJavaScript(
+                    f"if (window.handleRedactResponse) window.handleRedactResponse({resp_json});"
+                )
+                return resp_json
+            except Exception as e:
+                print(f"[QuickDrop ERROR] Image redaction error: {e}")
+                resp = {"status": "error", "message": f"Image redaction failed: {str(e)}"}
+                resp_json = json.dumps(resp, ensure_ascii=False)
+                self.window.page().runJavaScript(
+                    f"if (window.handleRedactResponse) window.handleRedactResponse({resp_json});"
+                )
+                return resp_json
+
+        # ── Process Video Redaction with QProcess & FFmpeg ──
+        try:
+            w_vid, h_vid = get_video_dimensions(file_path)
+            if w_vid <= 0 or h_vid <= 0:
+                w_vid, h_vid = 1920, 1080
+
+            valid_boxes = []
+            for b in boxes:
+                bx = int(b.get("x", 0))
+                by = int(b.get("y", 0))
+                bw = int(b.get("w", 0))
+                bh = int(b.get("h", 0))
+
+                x1 = max(0, min(w_vid - 1, bx))
+                y1 = max(0, min(h_vid - 1, by))
+                w = max(2, min(w_vid - x1, bw))
+                h = max(2, min(h_vid - y1, bh))
+
+                w = w if w % 2 == 0 else w - 1
+                h = h if h % 2 == 0 else h - 1
+
+                if w >= 2 and h >= 2:
+                    valid_boxes.append({"x": x1, "y": y1, "w": w, "h": h})
+
+            if not valid_boxes:
+                resp = {"status": "error", "message": "No valid redaction boxes within video dimensions."}
+                resp_json = json.dumps(resp, ensure_ascii=False)
+                self.window.page().runJavaScript(
+                    f"if (window.handleRedactResponse) window.handleRedactResponse({resp_json});"
+                )
+                return resp_json
+
+            n_boxes = len(valid_boxes)
+            if effect == "Blackout":
+                filters = [f"drawbox=x={b['x']}:y={b['y']}:w={b['w']}:h={b['h']}:color=black@1:t=fill" for b in valid_boxes]
+                filter_complex = f"[0:v]{','.join(filters)}[v]"
+            elif effect == "Blur":
+                radius = max(2, intensity)
+                if n_boxes == 1:
+                    b = valid_boxes[0]
+                    box_r = max(1, min(radius, min(b['w'], b['h']) // 4))
+                    filter_complex = f"[0:v]split[base][c0];[c0]crop={b['w']}:{b['h']}:{b['x']}:{b['y']},boxblur={box_r}:1[b0];[base][b0]overlay={b['x']}:{b['y']}[v]"
+                else:
+                    split_labels = "".join([f"[c{i}]" for i in range(n_boxes)])
+                    parts = [f"[0:v]split={n_boxes + 1}[base]{split_labels}"]
+                    for i, b in enumerate(valid_boxes):
+                        box_r = max(1, min(radius, min(b['w'], b['h']) // 4))
+                        parts.append(f"[c{i}]crop={b['w']}:{b['h']}:{b['x']}:{b['y']},boxblur={box_r}:1[b{i}]")
+                    prev_layer = "[base]"
+                    for i, b in enumerate(valid_boxes):
+                        out_layer = "[v]" if i == n_boxes - 1 else f"[tmp{i}]"
+                        parts.append(f"{prev_layer}[b{i}]overlay={b['x']}:{b['y']}{out_layer}")
+                        prev_layer = out_layer
+                    filter_complex = ";".join(parts)
+            else:  # Pixelate
+                step = max(2, int(intensity / 2))
+                if n_boxes == 1:
+                    b = valid_boxes[0]
+                    filter_complex = (
+                        f"[0:v]split[base][c0];"
+                        f"[c0]crop={b['w']}:{b['h']}:{b['x']}:{b['y']},"
+                        f"scale=max(1\\,iw/{step}):max(1\\,ih/{step}),"
+                        f"scale={b['w']}:{b['h']}:flags=neighbor[p0];"
+                        f"[base][p0]overlay={b['x']}:{b['y']}[v]"
+                    )
+                else:
+                    split_labels = "".join([f"[c{i}]" for i in range(n_boxes)])
+                    parts = [f"[0:v]split={n_boxes + 1}[base]{split_labels}"]
+                    for i, b in enumerate(valid_boxes):
+                        parts.append(
+                            f"[c{i}]crop={b['w']}:{b['h']}:{b['x']}:{b['y']},"
+                            f"scale=max(1\\,iw/{step}):max(1\\,ih/{step}),"
+                            f"scale={b['w']}:{b['h']}:flags=neighbor[p{i}]"
+                        )
+                    prev_layer = "[base]"
+                    for i, b in enumerate(valid_boxes):
+                        out_layer = "[v]" if i == n_boxes - 1 else f"[tmp{i}]"
+                        parts.append(f"{prev_layer}[p{i}]overlay={b['x']}:{b['y']}{out_layer}")
+                        prev_layer = out_layer
+                    filter_complex = ";".join(parts)
+
+            out_path = get_unique_redact_output_path(file_path, is_video=True)
+
+            old_proc = self._active_redact_processes.pop(file_path, None)
+            if old_proc:
+                try:
+                    old_proc.kill()
+                except Exception:
+                    pass
+
+            proc = QProcess(self)
+            self._active_redact_processes[file_path] = proc
+
+            proc_env = QtCore.QProcessEnvironment.systemEnvironment()
+            proc_env.insert("OMP_NUM_THREADS", "1")
+            proc_env.insert("OPENBLAS_NUM_THREADS", "1")
+            proc_env.insert("MKL_NUM_THREADS", "1")
+            proc_env.insert("TBB_NUM_THREADS", "1")
+            proc_env.insert("NUMBA_DISABLE_JIT", "1")
+            proc.setProcessEnvironment(proc_env)
+
+            args = [
+                "-y",
+                "-i", file_path,
+                "-filter_complex", filter_complex,
+                "-map", "[v]",
+                "-map", "0:a?",
+                "-c:v", "libx264",
+                "-preset", "fast",
+                "-crf", "23",
+                "-pix_fmt", "yuv420p",
+                "-c:a", "copy",
+                out_path
+            ]
+
+            print(f"[QuickDrop] Starting video redaction QProcess: ffmpeg {' '.join(args)}")
+
+            def on_redact_finished(exit_code: int, exit_status):
+                if self._active_redact_processes.get(file_path) is not proc:
+                    return
+                self._active_redact_processes.pop(file_path, None)
+
+                raw_stderr = bytes(proc.readAllStandardError()).decode("utf-8", errors="replace")
+                out_size = os.path.getsize(out_path) if os.path.exists(out_path) else 0
+
+                if exit_code == 0 and os.path.exists(out_path) and out_size > 0:
+                    print(f"[QuickDrop] Video redaction success: '{file_path}' -> '{out_path}' ({out_size} bytes)")
+                    resp = {
+                        "status": "success",
+                        "output_path": out_path,
+                        "message": f"Redaction applied successfully! Saved to {os.path.basename(out_path)}"
+                    }
+                else:
+                    err_lines = [l.strip() for l in raw_stderr.strip().splitlines() if l.strip()]
+                    err_detail = err_lines[-1] if err_lines else f"FFmpeg exited with code {exit_code}."
+                    print(f"[QuickDrop ERROR] Video redaction failed (code {exit_code}): {err_detail}")
+                    if raw_stderr:
+                        print(f"[QuickDrop FFmpeg stderr]:\n{raw_stderr.strip()}")
+                    resp = {
+                        "status": "error",
+                        "message": f"Video redaction failed. {err_detail}"
+                    }
+                resp_json = json.dumps(resp, ensure_ascii=False)
+                self.window.page().runJavaScript(
+                    f"if (window.handleRedactResponse) window.handleRedactResponse({resp_json});"
+                )
+                proc.deleteLater()
+
+            def on_redact_error(process_error):
+                if self._active_redact_processes.get(file_path) is not proc:
+                    return
+                self._active_redact_processes.pop(file_path, None)
+                print(f"[QuickDrop ERROR] QProcess redact error: {process_error}")
+                resp = {
+                    "status": "error",
+                    "message": f"FFmpeg process error: {process_error}"
+                }
+                resp_json = json.dumps(resp, ensure_ascii=False)
+                self.window.page().runJavaScript(
+                    f"if (window.handleRedactResponse) window.handleRedactResponse({resp_json});"
+                )
+                proc.deleteLater()
+
+            proc.finished.connect(on_redact_finished)
+            proc.errorOccurred.connect(on_redact_error)
+            proc.start("ffmpeg", args)
+            return json.dumps({"status": "processing"})
+        except Exception as e:
+            print(f"[QuickDrop ERROR] Video redact setup error: {e}")
+            resp = {"status": "error", "message": f"Video redaction setup error: {str(e)}"}
+            resp_json = json.dumps(resp, ensure_ascii=False)
+            self.window.page().runJavaScript(
+                f"if (window.handleRedactResponse) window.handleRedactResponse({resp_json});"
+            )
+            return resp_json
+
+    @QtCore.pyqtSlot(str)
+    def open_redact_dialog(self, file_path: str) -> None:
+        """Opens Redact modal for given file from WebChannel."""
+        if file_path.startswith("file://") or file_path.startswith("file:"):
+            local_p = QUrl(file_path).toLocalFile()
+            if local_p:
+                file_path = local_p
+        r_type = detect_redact_type(file_path)
+        if r_type == "unsupported":
+            resp = {
+                "status": "error",
+                "message": "Unsupported file type. Redact only supports image and video files."
+            }
+            resp_json = json.dumps(resp, ensure_ascii=False)
+            self.window.page().runJavaScript(
+                f"if (window.handleRedactResponse) window.handleRedactResponse({resp_json}); else if (window.showToast) window.showToast({resp_json}.message, 'error');"
+            )
+            return
+
+        abs_path = os.path.abspath(file_path)
+        path_json = json.dumps(abs_path)
+        type_json = json.dumps(r_type)
+        if r_type == "image":
+            img_url = QUrl.fromLocalFile(abs_path).toString()
+            self.window.page().runJavaScript(
+                f"if (window.openRedactModal) window.openRedactModal({path_json}, {type_json}, {json.dumps(img_url)});"
+            )
+        else:
+            self.window.page().runJavaScript(
+                f"if (window.openRedactModal) window.openRedactModal({path_json}, {type_json}, '');"
+            )
+            self.extract_video_redact_preview(abs_path)
+
     @QtCore.pyqtSlot(str)
     def open_crop_dialog(self, file_path: str) -> None:
         """Opens CropDialog for given file from WebChannel."""
@@ -10305,14 +10887,29 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
                     self._bridge.extract_video_watermark_preview(abs_path)
         elif act_upper == "REDACT":
             for path in file_paths:
-                dialog = RedactDialog(path, self)
-                dialog.show()
-                self._dialogs.append(dialog)
-                dialog.finished.connect(
-                    lambda _, d=dialog: self._dialogs.remove(d)
-                    if d in self._dialogs
-                    else None
-                )
+                r_type = detect_redact_type(path)
+                if r_type == "unsupported":
+                    err_msg = "Unsupported file type. Redact only supports image and video files."
+                    print(f"[QuickDrop] {err_msg} ({path})")
+                    err_payload = json.dumps({"status": "error", "message": err_msg}, ensure_ascii=False)
+                    self.page().runJavaScript(
+                        f"if (window.handleRedactResponse) window.handleRedactResponse({err_payload}); "
+                        f"else if (window.showToast) window.showToast({json.dumps(err_msg)}, 'error');"
+                    )
+                    continue
+                abs_path = os.path.abspath(path)
+                path_json = json.dumps(abs_path)
+                type_json = json.dumps(r_type)
+                if r_type == "image":
+                    img_url = QUrl.fromLocalFile(abs_path).toString()
+                    self.page().runJavaScript(
+                        f"if (window.openRedactModal) window.openRedactModal({path_json}, {type_json}, {json.dumps(img_url)});"
+                    )
+                else:  # video
+                    self.page().runJavaScript(
+                        f"if (window.openRedactModal) window.openRedactModal({path_json}, {type_json}, '');"
+                    )
+                    self._bridge.extract_video_redact_preview(abs_path)
         elif act_upper == "EDIT":
             for path in file_paths:
                 dialog = EditDialog(path, self)
@@ -10400,14 +10997,14 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
                 "Videos (*.mp4 *.mov *.avi *.mkv *.webm *.flv *.wmv *.m4v *.ts *.3gp);;"
                 "All Files (*.*);;All Files (*)"
             )
-        elif act_upper == "WATERMARK":
+        elif act_upper in ("WATERMARK", "REDACT"):
             file_filter = (
                 "Images & Videos (*.png *.jpg *.jpeg *.webp *.bmp *.mp4 *.mkv *.mov *.webm *.avi);;"
                 "Images (*.png *.jpg *.jpeg *.webp *.bmp);;"
                 "Videos (*.mp4 *.mkv *.mov *.webm *.avi);;"
                 "All Files (*.*);;All Files (*)"
             )
-        elif act_upper in ("REDACT", "EDIT", "ANNOTATE", "METADATA", "COLOR", "OCR", "AI DETECT", "AI_DETECT"):
+        elif act_upper in ("EDIT", "ANNOTATE", "METADATA", "COLOR", "OCR", "AI DETECT", "AI_DETECT"):
             file_filter = (
                 "Images (*.png *.jpg *.jpeg *.webp *.bmp *.tiff *.tif *.heic *.avif);;All Files (*.*);;All Files (*)"
             )
@@ -10856,6 +11453,40 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
                     self._bridge.extract_video_watermark_preview(target_file)
                 except Exception as e:
                     print(f"[QuickDrop] Error parsing quickdrop:extract_video_watermark_preview: {e}")
+        elif title.startswith("quickdrop:redact:"):
+            parts = title.split(":", 3)
+            if len(parts) >= 3:
+                try:
+                    import urllib.parse
+                    raw_payload = parts[2]
+                    payload_str = urllib.parse.unquote(raw_payload)
+                    data = json.loads(payload_str)
+                    self._bridge.apply_redaction(
+                        data.get("file_path", ""),
+                        data.get("effect", "Blur"),
+                        int(data.get("intensity", 15)),
+                        json.dumps(data.get("boxes", []))
+                    )
+                except Exception as e:
+                    print(f"[QuickDrop] Error parsing quickdrop:redact: {e}")
+        elif title.startswith("quickdrop:cleanup_redact_preview:"):
+            parts = title.split(":", 3)
+            if len(parts) >= 3:
+                try:
+                    import urllib.parse
+                    target_file = urllib.parse.unquote(parts[2])
+                    self._bridge.cleanup_redact_preview(target_file)
+                except Exception as e:
+                    print(f"[QuickDrop] Error parsing quickdrop:cleanup_redact_preview: {e}")
+        elif title.startswith("quickdrop:extract_video_redact_preview:"):
+            parts = title.split(":", 3)
+            if len(parts) >= 3:
+                try:
+                    import urllib.parse
+                    target_file = urllib.parse.unquote(parts[2])
+                    self._bridge.extract_video_redact_preview(target_file)
+                except Exception as e:
+                    print(f"[QuickDrop] Error parsing quickdrop:extract_video_redact_preview: {e}")
 
     def _handle_action_click(self, action_name: str, target_state: bool | None = None) -> None:
         """Execute click-triggered actions without requiring file drop."""

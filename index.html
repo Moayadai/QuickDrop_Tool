@@ -989,6 +989,349 @@
       text-align: center;
     }
 
+    /* ── Redact Modal (Sleek Frosted Glass for Images & Videos) ── */
+    .redact-modal {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 420px;
+      max-height: 540px;
+      overflow-y: auto;
+      background: rgba(247, 247, 247, 0.96);
+      backdrop-filter: blur(24px) saturate(180%);
+      -webkit-backdrop-filter: blur(24px) saturate(180%);
+      border: 1px solid rgba(0, 0, 0, 0.12);
+      border-radius: 16px;
+      padding: 14px 18px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.22);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      z-index: 1000;
+      color: #222222;
+      display: none;
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+    .redact-modal::-webkit-scrollbar {
+      width: 4px;
+    }
+    .redact-modal::-webkit-scrollbar-thumb {
+      background: rgba(0, 0, 0, 0.18);
+      border-radius: 4px;
+    }
+    .redact-modal.visible {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .redact-modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0;
+      margin: 0;
+      height: auto;
+      overflow: visible;
+    }
+    .redact-modal-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .redact-modal-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: #1a1a1a;
+      letter-spacing: -0.2px;
+    }
+    .redact-type-badge {
+      font-size: 11px;
+      font-weight: 600;
+      color: #ff5500;
+      background: rgba(255, 85, 0, 0.1);
+      border: 1px solid rgba(255, 85, 0, 0.22);
+      border-radius: 6px;
+      padding: 2px 7px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .redact-modal-close {
+      background: transparent;
+      border: none;
+      color: rgba(0, 0, 0, 0.35);
+      font-size: 14px;
+      font-weight: bold;
+      cursor: pointer;
+      border-radius: 50%;
+      width: 24px;
+      height: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .redact-modal-close:hover {
+      background: rgba(0, 0, 0, 0.08);
+      color: #222222;
+    }
+    .redact-instruction-line {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: #666666;
+      line-height: 1.4;
+      margin: 2px 0 3px 0;
+      padding: 0;
+      overflow: visible;
+      text-align: left;
+    }
+    .redact-filename {
+      font-size: 12px;
+      font-weight: 500;
+      color: #777777;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: -2px;
+    }
+    .redact-preview-container {
+      width: 100%;
+      height: 190px;
+      background: #18181c;
+      border-radius: 10px;
+      border: 1px solid rgba(0, 0, 0, 0.14);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      overflow: hidden;
+      box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.45);
+      box-sizing: border-box;
+    }
+    .redact-preview-loader {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      color: #9999aa;
+      font-size: 11px;
+      font-weight: 500;
+    }
+    .redact-spinner-mini {
+      width: 20px;
+      height: 20px;
+      border: 2px solid rgba(255, 85, 0, 0.25);
+      border-top-color: #ff5500;
+      border-radius: 50%;
+      animation: redactSpin 0.7s linear infinite;
+    }
+    @keyframes redactSpin {
+      to { transform: rotate(360deg); }
+    }
+    .redact-preview-placeholder {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      color: #666677;
+      font-size: 11px;
+    }
+    .redact-media-wrapper {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      max-width: 100%;
+      max-height: 100%;
+    }
+    .redact-preview-img {
+      max-width: 100%;
+      max-height: 190px;
+      display: block;
+      object-fit: contain;
+      user-select: none;
+      pointer-events: none;
+      border-radius: 4px;
+    }
+    .redact-drawing-canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+      user-select: none;
+      touch-action: none;
+      border-radius: 4px;
+    }
+    .redact-controls-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-top: 2px;
+    }
+    .redact-effect-buttons {
+      display: flex;
+      gap: 6px;
+    }
+    .redact-effect-btn {
+      background: #ffffff;
+      border: 1px solid rgba(0, 0, 0, 0.16);
+      border-radius: 8px;
+      color: #333333;
+      padding: 5px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      outline: none;
+    }
+    .redact-effect-btn:hover {
+      border-color: rgba(255, 85, 0, 0.4);
+      background: #fafafa;
+    }
+    .redact-effect-btn.active {
+      background: #ff5500;
+      color: #ffffff;
+      border-color: #ff5500;
+      box-shadow: 0 1px 4px rgba(255, 85, 0, 0.3);
+    }
+    .redact-btn-clear {
+      background: rgba(0, 0, 0, 0.05);
+      border: 1px solid rgba(0, 0, 0, 0.12);
+      border-radius: 8px;
+      color: #555555;
+      padding: 5px 10px;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .redact-btn-clear:hover {
+      background: rgba(0, 0, 0, 0.09);
+      color: #222222;
+    }
+    .redact-slider-row {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .redact-label-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .redact-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: #333333;
+    }
+    .redact-val-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: #555555;
+      background: rgba(0, 0, 0, 0.05);
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-family: monospace;
+    }
+    .redact-slider {
+      width: 100%;
+      accent-color: #ff5500;
+      cursor: pointer;
+      margin: 2px 0;
+    }
+    .redact-error-msg {
+      color: #d32f2f;
+      font-size: 12px;
+      font-weight: 600;
+      background: rgba(255, 59, 48, 0.08);
+      border: 1px solid rgba(255, 59, 48, 0.25);
+      border-radius: 8px;
+      padding: 7px 10px;
+      text-align: center;
+      line-height: 1.35;
+    }
+    .redact-btn-row {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      margin-top: 4px;
+    }
+    .redact-btn-cancel {
+      background-color: rgba(0, 0, 0, 0.06);
+      color: #444444;
+      border: none;
+      border-radius: 8px;
+      padding: 7px 15px;
+      font-weight: 500;
+      font-size: 13px;
+      cursor: pointer;
+      transition: background-color 0.15s ease;
+    }
+    .redact-btn-cancel:hover {
+      background-color: rgba(0, 0, 0, 0.1);
+      color: #222222;
+    }
+    .redact-btn-confirm {
+      background-color: #ff5500;
+      color: white;
+      border: none;
+      border-radius: 8px;
+      padding: 7px 18px;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+      box-shadow: 0 2px 6px rgba(255, 85, 0, 0.35);
+      transition: background-color 0.15s ease, transform 0.1s ease;
+    }
+    .redact-btn-confirm:hover {
+      background-color: #ff661a;
+      transform: translateY(-1px);
+    }
+    .redact-btn-confirm:disabled {
+      background-color: rgba(0, 0, 0, 0.15);
+      color: rgba(0, 0, 0, 0.35);
+      box-shadow: none;
+      cursor: not-allowed;
+    }
+    .redact-loading-overlay {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border-radius: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      gap: 10px;
+    }
+    .redact-spinner {
+      width: 32px;
+      height: 32px;
+      border: 3px solid rgba(255, 85, 0, 0.2);
+      border-top-color: #ff5500;
+      border-radius: 50%;
+      animation: redactSpin 0.7s linear infinite;
+    }
+    .redact-loading-text {
+      font-size: 14px;
+      font-weight: 700;
+      color: #1a1a1a;
+    }
+    .redact-loading-subtext {
+      font-size: 11.5px;
+      color: #666666;
+    }
+
     /* ── Mobile-Like Visual Video Studio (Simultaneous Trim & Crop) ── */
     .crop-modal {
       position: absolute;
@@ -2069,6 +2412,74 @@
       </div>
     </div>
 
+    <!-- Redact Sensitive Data Modal (Frosted Glass for Images & Videos) -->
+    <div id="redactModal" class="redact-modal">
+      <div class="redact-modal-header">
+        <div class="redact-modal-title-row">
+          <span class="redact-modal-title">Redact Sensitive Data</span>
+          <span id="redactTypeBadge" class="redact-type-badge">Image</span>
+        </div>
+        <button class="redact-modal-close" onclick="closeRedactModal()" aria-label="Close">✕</button>
+      </div>
+
+      <div class="redact-instruction-line" id="redactInstructionLine">Click and drag to draw redaction boxes over sensitive areas.</div>
+      <div class="redact-filename" id="redactFilename" title="File to redact">filename.png</div>
+
+      <!-- Live Redact Interactive Drawing & Preview Area -->
+      <div class="redact-preview-container" id="redactPreviewContainer">
+        <!-- Loader / Placeholder during video frame extraction -->
+        <div id="redactPreviewLoader" class="redact-preview-loader" style="display: none;">
+          <div class="redact-spinner-mini"></div>
+          <span class="redact-loader-text">Extracting video preview frame...</span>
+        </div>
+        <!-- Media & Drawing Overlay Wrapper -->
+        <div id="redactMediaWrapper" class="redact-media-wrapper" style="display: none;">
+          <img id="redactPreviewImg" class="redact-preview-img" alt="Redact preview frame" />
+          <canvas id="redactCanvas" class="redact-drawing-canvas"></canvas>
+        </div>
+        <!-- Empty / Fallback State -->
+        <div id="redactPreviewPlaceholder" class="redact-preview-placeholder">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity: 0.5;"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+          <span>Drop media to redact</span>
+        </div>
+      </div>
+
+      <!-- Controls: Effect Selector (Blur, Pixelate, Blackout) & Clear Boxes Button -->
+      <div class="redact-controls-row">
+        <div class="redact-effect-buttons">
+          <button type="button" class="redact-effect-btn active" id="redactBtnBlur" data-effect="Blur" onclick="selectRedactEffect('Blur')">Blur</button>
+          <button type="button" class="redact-effect-btn" id="redactBtnPixelate" data-effect="Pixelate" onclick="selectRedactEffect('Pixelate')">Pixelate</button>
+          <button type="button" class="redact-effect-btn" id="redactBtnBlackout" data-effect="Blackout" onclick="selectRedactEffect('Blackout')">Blackout</button>
+        </div>
+        <button type="button" class="redact-btn-clear" onclick="clearRedactionBoxes()" title="Clear drawn redaction boxes">Clear Boxes</button>
+      </div>
+
+      <!-- Intensity Slider Row (Active for Blur and Pixelate) -->
+      <div class="redact-slider-row" id="redactIntensityRow">
+        <div class="redact-label-row">
+          <label for="redactIntensitySlider" class="redact-label">Intensity</label>
+          <span id="redactIntensityLabel" class="redact-val-label">15</span>
+        </div>
+        <input type="range" id="redactIntensitySlider" class="redact-slider" min="2" max="50" value="15" oninput="onRedactIntensityChange(this.value)" />
+      </div>
+
+      <!-- Error Message Element -->
+      <div id="redactErrorMsg" class="redact-error-msg" style="display: none;"></div>
+
+      <!-- Action Buttons -->
+      <div class="redact-btn-row">
+        <button class="redact-btn-cancel" onclick="closeRedactModal()">Cancel</button>
+        <button class="redact-btn-confirm" id="redactConfirmBtn" onclick="executeRedact()">Apply Redaction</button>
+      </div>
+
+      <!-- Glass-morphism Loading Overlay -->
+      <div id="redactLoadingOverlay" class="redact-loading-overlay" style="display: none;">
+        <div class="redact-spinner"></div>
+        <div class="redact-loading-text">Applying Redaction...</div>
+        <div class="redact-loading-subtext">Processing media with FFmpeg...</div>
+      </div>
+    </div>
+
     <!-- Video Studio Modal (Integrated Visual Trim & Spatial Crop) -->
     <div id="cropModal" class="crop-modal video-studio-modal">
       <!-- Video Studio Init Loading Spinner (Samsung Studio experience) -->
@@ -2855,6 +3266,487 @@
         }, 800);
       } else {
         window.showWatermarkError(response.message || 'An unexpected error occurred during watermarking.');
+      }
+    };
+
+    // ── Redact Sensitive Data State & Handlers ──
+    window.currentRedactFile = null;
+    window.currentRedactCategory = null;
+    window.currentRedactEffect = 'Blur';
+    window.currentRedactIntensity = 15;
+    window.redactionBoxes = []; // Array of {x, y, w, h} in canvas coordinates
+    window.isRedactDrawing = false;
+    window.redactDrawStart = null;
+    window.redactDrawCurrent = null;
+
+    window.getRedactCategory = function(filePath) {
+      if (!filePath || typeof filePath !== 'string') return 'unsupported';
+      const cleanPath = filePath.split('?')[0].split('#')[0];
+      const match = cleanPath.match(/\.([a-zA-Z0-9]+)$/);
+      if (!match) return 'unsupported';
+      const ext = '.' + match[1].toLowerCase();
+      const imageExts = ['.png', '.jpg', '.jpeg', '.webp', '.bmp'];
+      const videoExts = ['.mp4', '.mkv', '.mov', '.webm', '.avi'];
+      if (imageExts.includes(ext)) return 'image';
+      if (videoExts.includes(ext)) return 'video';
+      return 'unsupported';
+    };
+
+    window.showRedactLoading = function(text, subtext) {
+      const overlay = document.getElementById('redactLoadingOverlay');
+      if (overlay) {
+        const textEl = overlay.querySelector('.redact-loading-text');
+        const subtextEl = overlay.querySelector('.redact-loading-subtext');
+        if (textEl) textEl.textContent = text || 'Applying Redaction...';
+        if (subtextEl) subtextEl.textContent = subtext || 'Processing media with FFmpeg...';
+        overlay.style.display = 'flex';
+      }
+      const confirmBtn = document.getElementById('redactConfirmBtn');
+      if (confirmBtn) confirmBtn.disabled = true;
+    };
+
+    window.hideRedactLoading = function() {
+      const overlay = document.getElementById('redactLoadingOverlay');
+      if (overlay) overlay.style.display = 'none';
+      const confirmBtn = document.getElementById('redactConfirmBtn');
+      if (confirmBtn) confirmBtn.disabled = false;
+    };
+
+    window.showRedactError = function(msg) {
+      window.hideRedactLoading();
+      const errEl = document.getElementById('redactErrorMsg');
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.style.display = 'block';
+      }
+      const confirmBtn = document.getElementById('redactConfirmBtn');
+      if (confirmBtn) confirmBtn.disabled = false;
+      if (window.showToast) {
+        window.showToast(msg, 'error');
+      }
+    };
+
+    window.openRedactModal = function(filePath, fileCategory, previewUrl) {
+      window.notifyModalState(true);
+      const b = window.backend || (typeof backend !== 'undefined' ? backend : null);
+      if (b && typeof b.setModalOpen === 'function') {
+        b.setModalOpen(true);
+      }
+
+      window.currentRedactFile = filePath || '';
+      const category = fileCategory || window.getRedactCategory(window.currentRedactFile);
+      window.currentRedactCategory = category;
+
+      const modal = document.getElementById('redactModal');
+      const filenameEl = document.getElementById('redactFilename');
+      const badgeEl = document.getElementById('redactTypeBadge');
+      const confirmBtn = document.getElementById('redactConfirmBtn');
+      const errEl = document.getElementById('redactErrorMsg');
+
+      if (errEl) {
+        errEl.textContent = '';
+        errEl.style.display = 'none';
+      }
+      window.hideRedactLoading();
+
+      if (category === 'unsupported') {
+        const errorText = 'Unsupported file type. Redact only supports image and video files.';
+        window.showRedactError(errorText);
+        if (confirmBtn) confirmBtn.disabled = true;
+        if (modal) {
+          modal.classList.add('visible');
+          window.notifyModalState(true);
+        }
+        return;
+      }
+
+      if (confirmBtn) confirmBtn.disabled = false;
+
+      const baseName = filePath ? filePath.split(/[\\/]/).pop() : 'Unknown file';
+      if (filenameEl) filenameEl.textContent = baseName;
+      if (badgeEl) {
+        badgeEl.textContent = (category === 'video') ? 'Video' : 'Image';
+        badgeEl.style.color = (category === 'video') ? '#00D2FF' : '#ff5500';
+        badgeEl.style.background = (category === 'video') ? 'rgba(0, 210, 255, 0.1)' : 'rgba(255, 85, 0, 0.1)';
+        badgeEl.style.borderColor = (category === 'video') ? 'rgba(0, 210, 255, 0.25)' : 'rgba(255, 85, 0, 0.22)';
+      }
+
+      // Reset state
+      window.redactionBoxes = [];
+      window.selectRedactEffect('Blur');
+      const intensitySlider = document.getElementById('redactIntensitySlider');
+      if (intensitySlider) {
+        intensitySlider.value = 15;
+        const lbl = document.getElementById('redactIntensityLabel');
+        if (lbl) lbl.textContent = '15';
+      }
+      window.currentRedactIntensity = 15;
+
+      // Handle Preview Binding
+      if (category === 'image') {
+        const resolvedUrl = previewUrl || (filePath ? ('file://' + filePath.replace(/\\/g, '/')) : '');
+        window.setRedactPreviewImage(resolvedUrl);
+      } else if (category === 'video') {
+        if (previewUrl) {
+          window.setRedactPreviewImage(previewUrl);
+        } else {
+          const loader = document.getElementById('redactPreviewLoader');
+          if (loader) loader.style.display = 'flex';
+          const wrapper = document.getElementById('redactMediaWrapper');
+          if (wrapper) wrapper.style.display = 'none';
+          const placeholder = document.getElementById('redactPreviewPlaceholder');
+          if (placeholder) placeholder.style.display = 'none';
+
+          if (b && typeof b.extract_video_redact_preview === 'function') {
+            b.extract_video_redact_preview(window.currentRedactFile);
+          } else {
+            document.title = 'quickdrop:extract_video_redact_preview:' + encodeURIComponent(window.currentRedactFile) + ':' + Date.now();
+          }
+        }
+      }
+
+      if (modal) {
+        modal.classList.add('visible');
+        window.notifyModalState(true);
+      }
+    };
+
+    window.closeRedactModal = function() {
+      const modal = document.getElementById('redactModal');
+      if (modal) {
+        modal.classList.remove('visible');
+      }
+      window.hideRedactLoading();
+      window.notifyModalState(false);
+      const b = window.backend || (typeof backend !== 'undefined' ? backend : null);
+      if (b && typeof b.setModalOpen === 'function') {
+        b.setModalOpen(false);
+      }
+
+      const targetFile = window.currentRedactFile;
+      window.currentRedactFile = null;
+      window.redactionBoxes = [];
+
+      const img = document.getElementById('redactPreviewImg');
+      if (img) img.src = '';
+      const wrapper = document.getElementById('redactMediaWrapper');
+      if (wrapper) wrapper.style.display = 'none';
+      const loader = document.getElementById('redactPreviewLoader');
+      if (loader) loader.style.display = 'none';
+      const placeholder = document.getElementById('redactPreviewPlaceholder');
+      if (placeholder) placeholder.style.display = 'flex';
+
+      if (b && typeof b.cleanup_redact_preview === 'function') {
+        b.cleanup_redact_preview(targetFile || '');
+      } else {
+        document.title = 'quickdrop:cleanup_redact_preview:' + encodeURIComponent(targetFile || '') + ':' + Date.now();
+      }
+    };
+
+    window.setRedactPreviewImage = function(url) {
+      const loader = document.getElementById('redactPreviewLoader');
+      const wrapper = document.getElementById('redactMediaWrapper');
+      const placeholder = document.getElementById('redactPreviewPlaceholder');
+      const img = document.getElementById('redactPreviewImg');
+      const canvas = document.getElementById('redactCanvas');
+
+      if (loader) loader.style.display = 'none';
+      if (placeholder) placeholder.style.display = 'none';
+
+      if (img && wrapper) {
+        img.onload = function() {
+          wrapper.style.display = 'inline-flex';
+          requestAnimationFrame(() => {
+            if (canvas) {
+              const displayWidth = img.clientWidth || 360;
+              const displayHeight = img.clientHeight || 190;
+              canvas.width = displayWidth;
+              canvas.height = displayHeight;
+              canvas.style.width = displayWidth + 'px';
+              canvas.style.height = displayHeight + 'px';
+              window.renderRedactCanvas();
+            }
+          });
+        };
+        img.onerror = function() {
+          window.showRedactError('Failed to load media preview frame.');
+        };
+        img.src = url;
+      }
+    };
+
+    window.onRedactPreviewError = function() {
+      const loader = document.getElementById('redactPreviewLoader');
+      if (loader) loader.style.display = 'none';
+      window.showRedactError('Failed to extract video preview frame.');
+    };
+
+    window.selectRedactEffect = function(effect) {
+      window.currentRedactEffect = effect;
+      const btnBlur = document.getElementById('redactBtnBlur');
+      const btnPixelate = document.getElementById('redactBtnPixelate');
+      const btnBlackout = document.getElementById('redactBtnBlackout');
+      const sliderRow = document.getElementById('redactIntensityRow');
+
+      if (btnBlur) btnBlur.classList.toggle('active', effect === 'Blur');
+      if (btnPixelate) btnPixelate.classList.toggle('active', effect === 'Pixelate');
+      if (btnBlackout) btnBlackout.classList.toggle('active', effect === 'Blackout');
+
+      if (sliderRow) {
+        if (effect === 'Blackout') {
+          sliderRow.style.opacity = '0.35';
+          sliderRow.style.pointerEvents = 'none';
+        } else {
+          sliderRow.style.opacity = '1';
+          sliderRow.style.pointerEvents = 'auto';
+        }
+      }
+      window.renderRedactCanvas();
+    };
+
+    window.onRedactIntensityChange = function(val) {
+      const num = parseInt(val, 10);
+      window.currentRedactIntensity = isNaN(num) ? 15 : num;
+      const lbl = document.getElementById('redactIntensityLabel');
+      if (lbl) lbl.textContent = String(window.currentRedactIntensity);
+      window.renderRedactCanvas();
+    };
+
+    window.clearRedactionBoxes = function() {
+      window.redactionBoxes = [];
+      window.renderRedactCanvas();
+    };
+
+    window.renderRedactCanvas = function() {
+      const canvas = document.getElementById('redactCanvas');
+      const img = document.getElementById('redactPreviewImg');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const boxes = window.redactionBoxes || [];
+      const effect = window.currentRedactEffect || 'Blur';
+      const intensity = window.currentRedactIntensity || 15;
+
+      for (const b of boxes) {
+        if (effect === 'Blackout') {
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(b.x, b.y, b.w, b.h);
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(b.x, b.y, b.w, b.h);
+        } else if (effect === 'Blur' && img && img.naturalWidth) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(b.x, b.y, b.w, b.h);
+          ctx.clip();
+          const blurPx = Math.max(2, Math.round(intensity / 3));
+          ctx.filter = `blur(${blurPx}px)`;
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          ctx.restore();
+          ctx.strokeStyle = '#ff5500';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(b.x, b.y, b.w, b.h);
+        } else if (effect === 'Pixelate' && img && img.naturalWidth) {
+          const step = Math.max(2, Math.round(intensity / 3));
+          const pw = Math.max(1, Math.round(b.w / step));
+          const ph = Math.max(1, Math.round(b.h / step));
+          const offscreen = document.createElement('canvas');
+          offscreen.width = pw;
+          offscreen.height = ph;
+          const offCtx = offscreen.getContext('2d');
+          if (offCtx) {
+            const natW = img.naturalWidth || canvas.width;
+            const natH = img.naturalHeight || canvas.height;
+            const sx = (b.x / canvas.width) * natW;
+            const sy = (b.y / canvas.height) * natH;
+            const sw = (b.w / canvas.width) * natW;
+            const sh = (b.h / canvas.height) * natH;
+            offCtx.drawImage(img, sx, sy, sw, sh, 0, 0, pw, ph);
+            ctx.save();
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(offscreen, 0, 0, pw, ph, b.x, b.y, b.w, b.h);
+            ctx.restore();
+          }
+          ctx.strokeStyle = '#ff5500';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(b.x, b.y, b.w, b.h);
+        } else {
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+          ctx.fillRect(b.x, b.y, b.w, b.h);
+          ctx.strokeStyle = '#ff5500';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(b.x, b.y, b.w, b.h);
+        }
+      }
+
+      // Draw active in-progress rectangle
+      if (window.isRedactDrawing && window.redactDrawStart && window.redactDrawCurrent) {
+        const sx = window.redactDrawStart.x;
+        const sy = window.redactDrawStart.y;
+        const cx = window.redactDrawCurrent.x;
+        const cy = window.redactDrawCurrent.y;
+        const rx = Math.min(sx, cx);
+        const ry = Math.min(sy, cy);
+        const rw = Math.abs(cx - sx);
+        const rh = Math.abs(cy - sy);
+
+        ctx.fillStyle = 'rgba(255, 85, 0, 0.2)';
+        ctx.fillRect(rx, ry, rw, rh);
+        ctx.save();
+        ctx.strokeStyle = '#ff5500';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(rx, ry, rw, rh);
+        ctx.restore();
+      }
+    };
+
+    // Canvas pointer/mouse drawing interactions
+    (function initRedactDrawing() {
+      const canvas = document.getElementById('redactCanvas');
+      if (!canvas) return;
+
+      const getPos = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        return {
+          x: Math.max(0, Math.min(canvas.width, e.clientX - rect.left)),
+          y: Math.max(0, Math.min(canvas.height, e.clientY - rect.top))
+        };
+      };
+
+      const onDown = (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        window.isRedactDrawing = true;
+        const pos = getPos(e);
+        window.redactDrawStart = pos;
+        window.redactDrawCurrent = pos;
+        if (canvas.setPointerCapture && e.pointerId) {
+          try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+        }
+        window.renderRedactCanvas();
+      };
+
+      const onMove = (e) => {
+        if (!window.isRedactDrawing) return;
+        e.stopPropagation();
+        e.preventDefault();
+        window.redactDrawCurrent = getPos(e);
+        window.renderRedactCanvas();
+      };
+
+      const onUp = (e) => {
+        if (!window.isRedactDrawing) return;
+        e.stopPropagation();
+        e.preventDefault();
+        window.isRedactDrawing = false;
+        if (canvas.releasePointerCapture && e.pointerId) {
+          try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+        }
+        if (window.redactDrawStart && window.redactDrawCurrent) {
+          const sx = window.redactDrawStart.x;
+          const sy = window.redactDrawStart.y;
+          const cx = window.redactDrawCurrent.x;
+          const cy = window.redactDrawCurrent.y;
+          const x = Math.min(sx, cx);
+          const y = Math.min(sy, cy);
+          const w = Math.abs(cx - sx);
+          const h = Math.abs(cy - sy);
+          if (w >= 4 && h >= 4) {
+            window.redactionBoxes.push({ x, y, w, h });
+          }
+        }
+        window.redactDrawStart = null;
+        window.redactDrawCurrent = null;
+        window.renderRedactCanvas();
+      };
+
+      canvas.addEventListener('pointerdown', onDown);
+      canvas.addEventListener('pointermove', onMove);
+      canvas.addEventListener('pointerup', onUp);
+      canvas.addEventListener('pointercancel', onUp);
+
+      canvas.addEventListener('mousedown', onDown);
+      canvas.addEventListener('mousemove', onMove);
+      canvas.addEventListener('mouseup', onUp);
+    })();
+
+    window.executeRedact = function() {
+      if (!window.currentRedactFile) {
+        window.showRedactError('No file selected for redaction.');
+        return;
+      }
+
+      const category = window.currentRedactCategory || window.getRedactCategory(window.currentRedactFile);
+      if (category === 'unsupported') {
+        window.showRedactError('Unsupported file type. Redact only supports image and video files.');
+        return;
+      }
+
+      const img = document.getElementById('redactPreviewImg');
+      const canvas = document.getElementById('redactCanvas');
+      if (!canvas || !img) {
+        window.showRedactError('Preview media not loaded.');
+        return;
+      }
+
+      const naturalWidth = img.naturalWidth || canvas.width;
+      const naturalHeight = img.naturalHeight || canvas.height;
+      const displayWidth = canvas.width || img.clientWidth || naturalWidth;
+      const displayHeight = canvas.height || img.clientHeight || naturalHeight;
+
+      const scaleX = naturalWidth / displayWidth;
+      const scaleY = naturalHeight / displayHeight;
+
+      const mappedBoxes = (window.redactionBoxes || []).map(b => ({
+        x: Math.max(0, Math.min(naturalWidth - 1, Math.round(b.x * scaleX))),
+        y: Math.max(0, Math.min(naturalHeight - 1, Math.round(b.y * scaleY))),
+        w: Math.max(2, Math.min(naturalWidth - Math.round(b.x * scaleX), Math.round(b.w * scaleX))),
+        h: Math.max(2, Math.min(naturalHeight - Math.round(b.y * scaleY), Math.round(b.h * scaleY)))
+      }));
+
+      if (mappedBoxes.length === 0) {
+        window.showRedactError('Please draw at least one redaction box.');
+        return;
+      }
+
+      window.showRedactLoading(
+        'Applying Redaction...',
+        category === 'video' ? 'Processing video with FFmpeg...' : 'Applying redaction with Pillow...'
+      );
+
+      const payload = {
+        file_path: window.currentRedactFile,
+        effect: window.currentRedactEffect,
+        intensity: window.currentRedactIntensity,
+        boxes: mappedBoxes
+      };
+
+      const b = window.backend || (typeof backend !== 'undefined' ? backend : null);
+      if (b && typeof b.apply_redaction === 'function') {
+        b.apply_redaction(payload.file_path, payload.effect, payload.intensity, JSON.stringify(payload.boxes));
+      } else {
+        document.title = 'quickdrop:redact:' + encodeURIComponent(JSON.stringify(payload)) + ':' + Date.now();
+      }
+    };
+
+    window.handleRedactResponse = function(response) {
+      window.hideRedactLoading();
+      if (!response) return;
+
+      if (response.status === 'success') {
+        const successMsg = response.message || 'Redaction applied successfully!';
+        if (window.showToast) {
+          window.showToast(successMsg, 'success');
+        }
+        setTimeout(() => {
+          window.closeRedactModal();
+        }, 800);
+      } else {
+        window.showRedactError(response.message || 'An unexpected error occurred during redaction.');
       }
     };
 
@@ -3789,6 +4681,16 @@
         watermarkModalEl.addEventListener('mousedown', (e) => { e.stopPropagation(); });
         watermarkModalEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
       }
+      const redactModalEl = document.getElementById('redactModal');
+      if (redactModalEl) {
+        redactModalEl.addEventListener('mousedown', (e) => { e.stopPropagation(); });
+        redactModalEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+      }
+      const redactCanvasEl = document.getElementById('redactCanvas');
+      if (redactCanvasEl) {
+        redactCanvasEl.addEventListener('mousedown', (e) => { e.stopPropagation(); });
+        redactCanvasEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+      }
       const playheadEl = document.getElementById('timelinePlayhead');
       if (playheadEl) {
         playheadEl.addEventListener('mousedown', (e) => { e.stopPropagation(); });
@@ -4602,9 +5504,11 @@
         e.target.closest('#cropModal') ||
         e.target.closest('#compressModal') ||
         e.target.closest('#watermarkModal') ||
+        e.target.closest('#redactModal') ||
         e.target.closest('.crop-modal') ||
         e.target.closest('.compress-modal') ||
-        e.target.closest('.watermark-modal')
+        e.target.closest('.watermark-modal') ||
+        e.target.closest('.redact-modal')
       ) {
         return;
       }
@@ -4622,6 +5526,11 @@
                             e.target.closest('.crop-modal') ||
                             e.target.closest('.compress-modal') ||
                             e.target.closest('.watermark-modal') ||
+                            e.target.closest('.redact-modal') ||
+                            e.target.closest('#redactModal') ||
+                            e.target.closest('#redactCanvas') ||
+                            e.target.closest('.redact-effect-btn') ||
+                            e.target.closest('.redact-slider') ||
                             e.target.closest('.watermark-swatch') ||
                             e.target.closest('.watermark-slider') ||
                             e.target.closest('.watermark-custom-picker-wrap') ||
