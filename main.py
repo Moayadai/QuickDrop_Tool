@@ -4452,6 +4452,36 @@ def get_unique_add_bg_output_path(input_path: str) -> str:
     return candidate
 
 
+EDIT_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+
+
+def detect_edit_type(path: str) -> str:
+    """Returns 'image' or 'unsupported' based on file extension."""
+    if not path:
+        return "unsupported"
+    clean = path.split("?")[0].split("#")[0]
+    _, ext = os.path.splitext(clean.lower())
+    if ext in EDIT_IMAGE_EXTS:
+        return "image"
+    return "unsupported"
+
+
+def get_unique_edit_output_path(input_path: str) -> str:
+    """
+    Generates a unique, non-conflicting output filename like image_edited_1.png/.jpg.
+    NEVER overwrites existing files.
+    """
+    dir_name = os.path.dirname(os.path.abspath(input_path))
+    base_name, ext = os.path.splitext(os.path.basename(input_path))
+    target_ext = ext if ext else ".png"
+    counter = 1
+    candidate = os.path.join(dir_name, f"{base_name}_edited_{counter}{target_ext}")
+    while os.path.exists(candidate):
+        counter += 1
+        candidate = os.path.join(dir_name, f"{base_name}_edited_{counter}{target_ext}")
+    return candidate
+
+
 class RedactCanvasWidget(QWidget):
     """Interactive canvas allowing the user to actively drag a rectangle to redact with real-time live preview."""
 
@@ -5064,33 +5094,67 @@ class RedactDialog(QDialog):
 
 
 class EditDialog(QDialog):
-    """Frameless dark-themed dialog for adjusting image Brightness, Contrast, and Saturation in real time."""
+    """Frameless modern light-themed dialog for adjusting Brightness, Contrast, Saturation, and orientation in real time."""
 
     def __init__(self, file_path: str, parent=None) -> None:
         super().__init__(parent)
         self.file_path = file_path
         self._drag_start_pos = None
         self._preview_base: Image.Image | None = None
+        self._rotation_angle = 0
+        self._flip_h = False
+        self._flip_v = False
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog | Qt.WindowType.WindowStaysOnTopHint
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setFixedSize(500, 560)
+        self.setFixedSize(500, 600)
 
+        self._sync_modal_open(True)
         self._load_base_image()
         self._setup_ui()
         self._center_on_screen()
         self._update_preview()
 
+    def _sync_modal_open(self, is_open: bool) -> None:
+        try:
+            if self.parent():
+                if hasattr(self.parent(), "_modal_open"):
+                    self.parent()._modal_open = is_open
+                if hasattr(self.parent(), "_bridge") and hasattr(self.parent()._bridge, "set_modal_open"):
+                    self.parent()._bridge.set_modal_open(is_open)
+                if hasattr(self.parent(), "page"):
+                    self.parent().page().runJavaScript(
+                        f"if (window.notifyModalState) window.notifyModalState({json.dumps(is_open)});"
+                    )
+        except Exception as e:
+            print(f"[QuickDrop ERROR] EditDialog _sync_modal_open error: {e}")
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._sync_modal_open(False)
+        super().closeEvent(event)
+
+    def reject(self) -> None:
+        self._sync_modal_open(False)
+        super().reject()
+
+    def accept(self) -> None:
+        self._sync_modal_open(False)
+        super().accept()
+
     def _load_base_image(self) -> None:
         try:
+            if not os.path.isfile(self.file_path):
+                raise FileNotFoundError(f"File not found: {self.file_path}")
             with Image.open(self.file_path) as orig:
+                orig.load()
                 self._preview_base = orig.convert("RGBA")
                 self._preview_base.thumbnail((440, 220), Image.Resampling.LANCZOS)
         except Exception as e:
-            print(f"[QuickDrop] Edit base image load error: {e}")
+            print(f"[QuickDrop ERROR] Edit base image load error: {e}")
+            traceback.print_exc()
             self._preview_base = None
 
     def _setup_ui(self) -> None:
@@ -5187,13 +5251,13 @@ class EditDialog(QDialog):
 
         self.preview_label = QLabel()
         self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview_label.setMinimumHeight(200)
+        self.preview_label.setMinimumHeight(190)
         preview_layout.addWidget(self.preview_label)
         layout.addWidget(preview_frame, stretch=1)
 
         # Sliders container
         sliders_layout = QVBoxLayout()
-        sliders_layout.setSpacing(8)
+        sliders_layout.setSpacing(6)
 
         # 1. Brightness
         b_row = QHBoxLayout()
@@ -5231,6 +5295,50 @@ class EditDialog(QDialog):
         s_row.addWidget(self.sat_slider)
         sliders_layout.addLayout(s_row)
 
+        # Transform (Rotate / Flip) row
+        transform_row = QHBoxLayout()
+        transform_row.setSpacing(8)
+
+        btn_style = """
+            QPushButton {
+                background-color: #f1f5f9;
+                color: #334155;
+                border: 1px solid #cbd5e1;
+                border-radius: 6px;
+                padding: 4px 8px;
+                font-weight: 500;
+                font-size: 11px;
+            }
+            QPushButton:hover {
+                background-color: #e2e8f0;
+                color: #0f172a;
+            }
+            QPushButton:pressed {
+                background-color: #cbd5e1;
+            }
+        """
+
+        rot_left_btn = QPushButton("↺ 90° Left")
+        rot_left_btn.setStyleSheet(btn_style)
+        rot_left_btn.clicked.connect(self._rotate_left)
+        transform_row.addWidget(rot_left_btn)
+
+        rot_right_btn = QPushButton("↻ 90° Right")
+        rot_right_btn.setStyleSheet(btn_style)
+        rot_right_btn.clicked.connect(self._rotate_right)
+        transform_row.addWidget(rot_right_btn)
+
+        flip_h_btn = QPushButton("↔ Flip H")
+        flip_h_btn.setStyleSheet(btn_style)
+        flip_h_btn.clicked.connect(self._toggle_flip_h)
+        transform_row.addWidget(flip_h_btn)
+
+        flip_v_btn = QPushButton("↕ Flip V")
+        flip_v_btn.setStyleSheet(btn_style)
+        flip_v_btn.clicked.connect(self._toggle_flip_v)
+        transform_row.addWidget(flip_v_btn)
+
+        sliders_layout.addLayout(transform_row)
         layout.addLayout(sliders_layout)
 
         # Bottom buttons row
@@ -5301,26 +5409,67 @@ class EditDialog(QDialog):
         layout.addLayout(bottom_layout)
         outer_layout.addWidget(container)
 
+    def _rotate_left(self) -> None:
+        try:
+            self._rotation_angle = (getattr(self, "_rotation_angle", 0) - 90) % 360
+            self._update_preview()
+        except Exception as e:
+            print(f"[QuickDrop ERROR] Rotate error: {e}")
+
+    def _rotate_right(self) -> None:
+        try:
+            self._rotation_angle = (getattr(self, "_rotation_angle", 0) + 90) % 360
+            self._update_preview()
+        except Exception as e:
+            print(f"[QuickDrop ERROR] Rotate error: {e}")
+
+    def _toggle_flip_h(self) -> None:
+        try:
+            self._flip_h = not getattr(self, "_flip_h", False)
+            self._update_preview()
+        except Exception as e:
+            print(f"[QuickDrop ERROR] Flip H error: {e}")
+
+    def _toggle_flip_v(self) -> None:
+        try:
+            self._flip_v = not getattr(self, "_flip_v", False)
+            self._update_preview()
+        except Exception as e:
+            print(f"[QuickDrop ERROR] Flip V error: {e}")
+
     def _on_slider_change(self) -> None:
-        self.bright_lbl.setText(f"Brightness: {self.bright_slider.value()}%")
-        self.contrast_lbl.setText(f"Contrast: {self.contrast_slider.value()}%")
-        self.sat_lbl.setText(f"Saturation: {self.sat_slider.value()}%")
-        self._update_preview()
+        try:
+            self.bright_lbl.setText(f"Brightness: {self.bright_slider.value()}%")
+            self.contrast_lbl.setText(f"Contrast: {self.contrast_slider.value()}%")
+            self.sat_lbl.setText(f"Saturation: {self.sat_slider.value()}%")
+            self._update_preview()
+        except Exception as e:
+            print(f"[QuickDrop ERROR] Slider change error: {e}")
 
     def _on_reset(self) -> None:
-        self.bright_slider.setValue(100)
-        self.contrast_slider.setValue(100)
-        self.sat_slider.setValue(100)
-        self._on_slider_change()
+        try:
+            self._rotation_angle = 0
+            self._flip_h = False
+            self._flip_v = False
+            self.bright_slider.setValue(100)
+            self.contrast_slider.setValue(100)
+            self.sat_slider.setValue(100)
+            self._on_slider_change()
+        except Exception as e:
+            print(f"[QuickDrop ERROR] Reset error: {e}")
 
     def _update_preview(self) -> None:
         if self._preview_base is None:
             return
-        b_factor = self.bright_slider.value() / 100.0
-        c_factor = self.contrast_slider.value() / 100.0
-        s_factor = self.sat_slider.value() / 100.0
-
         try:
+            b_val = self.bright_slider.value() if hasattr(self, "bright_slider") else 100
+            c_val = self.contrast_slider.value() if hasattr(self, "contrast_slider") else 100
+            s_val = self.sat_slider.value() if hasattr(self, "sat_slider") else 100
+
+            b_factor = max(0.0, min(2.0, float(b_val) / 100.0))
+            c_factor = max(0.0, min(2.0, float(c_val) / 100.0))
+            s_factor = max(0.0, min(2.0, float(s_val) / 100.0))
+
             img = self._preview_base.copy()
             if b_factor != 1.0:
                 img = ImageEnhance.Brightness(img).enhance(b_factor)
@@ -5329,12 +5478,23 @@ class EditDialog(QDialog):
             if s_factor != 1.0:
                 img = ImageEnhance.Color(img).enhance(s_factor)
 
+            rot = getattr(self, "_rotation_angle", 0) % 360
+            if rot != 0:
+                img = img.rotate(-rot, expand=True)
+            if getattr(self, "_flip_h", False):
+                img = ImageOps.mirror(img)
+            if getattr(self, "_flip_v", False):
+                img = ImageOps.flip(img)
+
             rgba = img.convert("RGBA")
+            if rgba.width <= 0 or rgba.height <= 0:
+                return
             raw_data = rgba.tobytes("raw", "RGBA")
             qimg = QImage(raw_data, rgba.width, rgba.height, QImage.Format.Format_RGBA8888)
             self.preview_label.setPixmap(QPixmap.fromImage(qimg))
         except Exception as e:
-            print(f"[QuickDrop] Edit preview error: {e}")
+            print(f"[QuickDrop ERROR] Edit preview error: {e}")
+            traceback.print_exc()
 
     def _center_on_screen(self) -> None:
         screen = QApplication.primaryScreen()
@@ -5346,18 +5506,18 @@ class EditDialog(QDialog):
 
     def _on_apply(self) -> None:
         try:
-            dir_name = os.path.dirname(os.path.abspath(self.file_path))
-            base_name, ext = os.path.splitext(os.path.basename(self.file_path))
-            output_path = os.path.join(dir_name, f"{base_name}_edited{ext}")
+            output_path = get_unique_edit_output_path(self.file_path)
 
-            if os.path.abspath(output_path) == os.path.abspath(self.file_path):
-                output_path = os.path.join(dir_name, f"{base_name}_edited_1{ext}")
+            b_val = self.bright_slider.value() if hasattr(self, "bright_slider") else 100
+            c_val = self.contrast_slider.value() if hasattr(self, "contrast_slider") else 100
+            s_val = self.sat_slider.value() if hasattr(self, "sat_slider") else 100
 
-            b_factor = self.bright_slider.value() / 100.0
-            c_factor = self.contrast_slider.value() / 100.0
-            s_factor = self.sat_slider.value() / 100.0
+            b_factor = max(0.0, min(2.0, float(b_val) / 100.0))
+            c_factor = max(0.0, min(2.0, float(c_val) / 100.0))
+            s_factor = max(0.0, min(2.0, float(s_val) / 100.0))
 
             with Image.open(self.file_path) as orig_img:
+                orig_img.load()
                 orig_format = orig_img.format
                 has_alpha = orig_img.mode in ("RGBA", "LA") or (
                     orig_img.mode == "P" and "transparency" in orig_img.info
@@ -5371,13 +5531,23 @@ class EditDialog(QDialog):
                 if s_factor != 1.0:
                     target = ImageEnhance.Color(target).enhance(s_factor)
 
-                ext_lower = ext.lower()
+                rot = getattr(self, "_rotation_angle", 0) % 360
+                if rot != 0:
+                    target = target.rotate(-rot, expand=True)
+                if getattr(self, "_flip_h", False):
+                    target = ImageOps.mirror(target)
+                if getattr(self, "_flip_v", False):
+                    target = ImageOps.flip(target)
+
+                ext_lower = os.path.splitext(output_path)[1].lower()
                 if ext_lower in (".jpg", ".jpeg"):
                     target.convert("RGB").save(output_path, "JPEG", quality=95)
                 elif ext_lower == ".png":
                     target.save(output_path, "PNG", optimize=True)
                 elif ext_lower == ".webp":
                     target.save(output_path, "WEBP", quality=95)
+                elif ext_lower == ".bmp":
+                    target.save(output_path, "BMP")
                 else:
                     fmt = orig_format or "PNG"
                     if fmt.upper() in ("JPEG", "JPG"):
@@ -5385,40 +5555,79 @@ class EditDialog(QDialog):
                     else:
                         target.save(output_path, format=fmt)
 
+            if not (os.path.isfile(output_path) and os.path.getsize(output_path) > 0):
+                raise RuntimeError(f"Output file was not saved properly: {output_path}")
+
             print(f"[QuickDrop] Edited '{self.file_path}' -> '{output_path}'")
+            if self.parent() and hasattr(self.parent(), "page"):
+                msg = f"Saved: {os.path.basename(output_path)}"
+                self.parent().page().runJavaScript(
+                    f"if (window.showToast) window.showToast({json.dumps(msg)}, 'success');"
+                )
+            self._sync_modal_open(False)
             self.accept()
         except Exception as e:
             print(f"[QuickDrop ERROR] Edit error: {e}")
+            traceback.print_exc()
+            if self.parent() and hasattr(self.parent(), "page"):
+                err_msg = f"Failed to save edited image: {e}"
+                self.parent().page().runJavaScript(
+                    f"if (window.showToast) window.showToast({json.dumps(err_msg)}, 'error');"
+                )
+            self._sync_modal_open(False)
             self.reject()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._drag_start_pos = (
-                event.globalPosition().toPoint() - self.frameGeometry().topLeft()
-            )
-            event.accept()
-        else:
-            super().mousePressEvent(event)
+        try:
+            if event.button() == Qt.MouseButton.LeftButton:
+                child = self.childAt(event.position().toPoint())
+                if child is not None and (
+                    child is self.preview_label
+                    or isinstance(child, (QSlider, QPushButton, QLabel))
+                ):
+                    event.accept()
+                    return
+                self._drag_start_pos = (
+                    event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+                )
+                event.accept()
+            else:
+                super().mousePressEvent(event)
+        except Exception as e:
+            print(f"[QuickDrop ERROR] EditDialog mousePressEvent: {e}")
+            traceback.print_exc()
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
-        if (
-            event.buttons() == Qt.MouseButton.LeftButton
-            and self._drag_start_pos is not None
-        ):
-            self.move(event.globalPosition().toPoint() - self._drag_start_pos)
-            event.accept()
-        else:
-            super().mouseMoveEvent(event)
+        try:
+            if (
+                event.buttons() == Qt.MouseButton.LeftButton
+                and self._drag_start_pos is not None
+            ):
+                self.move(event.globalPosition().toPoint() - self._drag_start_pos)
+                event.accept()
+            else:
+                super().mouseMoveEvent(event)
+        except Exception as e:
+            print(f"[QuickDrop ERROR] EditDialog mouseMoveEvent: {e}")
+            traceback.print_exc()
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
-        self._drag_start_pos = None
-        super().mouseReleaseEvent(event)
+        try:
+            self._drag_start_pos = None
+            super().mouseReleaseEvent(event)
+        except Exception as e:
+            print(f"[QuickDrop ERROR] EditDialog mouseReleaseEvent: {e}")
+            traceback.print_exc()
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
-        if event.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Q):
-            self.reject()
-        else:
-            super().keyPressEvent(event)
+        try:
+            if event.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Q):
+                self.reject()
+            else:
+                super().keyPressEvent(event)
+        except Exception as e:
+            print(f"[QuickDrop ERROR] EditDialog keyPressEvent: {e}")
+            traceback.print_exc()
 
 
 class AnnotationItem:
@@ -11365,6 +11574,22 @@ class QuickDropBridge(QObject):
             print(f"[QuickDrop ERROR] open_add_bg: {e}")
             traceback.print_exc()
 
+    @QtCore.pyqtSlot(str)
+    def open_edit_dialog(self, file_path: str) -> None:
+        """Slot to open the Edit dialog safely for a given image file path."""
+        try:
+            if not file_path:
+                return
+            if file_path.startswith("file://") or file_path.startswith("file:"):
+                local_p = QUrl(file_path).toLocalFile()
+                if local_p:
+                    file_path = local_p
+            abs_p = os.path.abspath(file_path)
+            self.window.process_dropped_files("EDIT", [abs_p])
+        except Exception as e:
+            print(f"[QuickDrop ERROR] open_edit_dialog: {e}")
+            traceback.print_exc()
+
 
 class GlobalHotkeyEmitter(QObject):
     """Thread-safe signal dispatcher bridging background pynput callbacks to the Qt main thread."""
@@ -11747,14 +11972,41 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
                     self._bridge.extract_video_redact_preview(abs_path)
         elif act_upper == "EDIT":
             for path in file_paths:
-                dialog = EditDialog(path, self)
-                dialog.show()
-                self._dialogs.append(dialog)
-                dialog.finished.connect(
-                    lambda _, d=dialog: self._dialogs.remove(d)
-                    if d in self._dialogs
-                    else None
-                )
+                e_type = detect_edit_type(path)
+                if e_type == "unsupported":
+                    err_msg = "Unsupported file type. Edit only supports image files."
+                    print(f"[QuickDrop] {err_msg} ({path})")
+                    self.page().runJavaScript(
+                        f"if (window.showToast) window.showToast({json.dumps(err_msg)}, 'error');"
+                    )
+                    continue
+
+                abs_path = os.path.abspath(path)
+                readable, read_err = verify_image_readable(abs_path)
+                if not readable:
+                    err_msg = f"Cannot read image '{os.path.basename(path)}': file is corrupted or unreadable."
+                    print(f"[QuickDrop ERROR] Corrupted image ({abs_path}): {read_err}")
+                    self.page().runJavaScript(
+                        f"if (window.showToast) window.showToast({json.dumps(err_msg)}, 'error');"
+                    )
+                    continue
+
+                try:
+                    dialog = EditDialog(abs_path, self)
+                    dialog.show()
+                    self._dialogs.append(dialog)
+                    dialog.finished.connect(
+                        lambda _, d=dialog: self._dialogs.remove(d)
+                        if d in self._dialogs
+                        else None
+                    )
+                except Exception as e:
+                    print(f"[QuickDrop ERROR] Failed to open EditDialog: {e}")
+                    traceback.print_exc()
+                    err_msg = f"Failed to open Edit tool: {e}"
+                    self.page().runJavaScript(
+                        f"if (window.showToast) window.showToast({json.dumps(err_msg)}, 'error');"
+                    )
         elif act_upper == "ANNOTATE":
             for path in file_paths:
                 a_type = detect_annotate_type(path)
@@ -11886,7 +12138,11 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
             file_filter = (
                 "Images (*.png *.jpg *.jpeg *.webp *.bmp);;All Files (*.*);;All Files (*)"
             )
-        elif act_upper in ("EDIT", "COLOR", "OCR", "AI DETECT", "AI_DETECT"):
+        elif act_upper == "EDIT":
+            file_filter = (
+                "Images (*.png *.jpg *.jpeg *.webp *.bmp);;All Files (*.*);;All Files (*)"
+            )
+        elif act_upper in ("COLOR", "OCR", "AI DETECT", "AI_DETECT"):
             file_filter = (
                 "Images (*.png *.jpg *.jpeg *.webp *.bmp *.tiff *.tif *.heic *.avif);;All Files (*.*);;All Files (*)"
             )

@@ -3147,6 +3147,18 @@
     };
     window.setModalOpen = window.notifyModalState;
 
+    window.openEditModal = function(filePath) {
+      window.setModalOpen(true);
+      const b = window.backend || window.bridge || (typeof backend !== 'undefined' ? backend : (typeof bridge !== 'undefined' ? bridge : null));
+      if (b && typeof b.open_edit_dialog === 'function' && filePath) {
+        b.open_edit_dialog(filePath);
+      }
+    };
+
+    window.closeEditModal = function() {
+      window.setModalOpen(false);
+    };
+
     window.openCompressModal = function(filePath, origSizeMB) {
       window.notifyModalState(true);
       window.currentCompressFile = filePath || 'image/png';
@@ -6096,12 +6108,15 @@
         e.target.closest('#redactModal') ||
         e.target.closest('#metadataModal') ||
         e.target.closest('#addBgModal') ||
+        e.target.closest('#editModal') ||
+        e.target.closest('#editContainer') ||
         e.target.closest('.crop-modal') ||
         e.target.closest('.compress-modal') ||
         e.target.closest('.watermark-modal') ||
         e.target.closest('.redact-modal') ||
         e.target.closest('.metadata-modal') ||
-        e.target.closest('.add-bg-modal')
+        e.target.closest('.add-bg-modal') ||
+        e.target.closest('.edit-modal')
       ) {
         return;
       }
@@ -6122,7 +6137,10 @@
                             e.target.closest('.redact-modal') ||
                             e.target.closest('.metadata-modal') ||
                             e.target.closest('.add-bg-modal') ||
+                            e.target.closest('.edit-modal') ||
                             e.target.closest('#addBgModal') ||
+                            e.target.closest('#editModal') ||
+                            e.target.closest('#editContainer') ||
                             e.target.closest('#redactModal') ||
                             e.target.closest('#metadataModal') ||
                             e.target.closest('#redactCanvas') ||
