@@ -35,7 +35,7 @@ import uuid
 import zipfile
 
 import qrcode
-import requests
+import numpy as np
 from dotenv import load_dotenv
 
 # Load environment variables (.env) from current directory, script directory, or repo root
@@ -116,7 +116,8 @@ from PyQt6.QtCore import (
 )
 import PyQt6.QtCore as QtCore
 from PyQt6.QtWebChannel import QWebChannel
-from PyQt6.QtGui import QBrush, QClipboard, QColor, QFont, QFontMetrics, QImage, QPainter, QPen, QPixmap, QPolygonF
+from PyQt6.QtGui import QBrush, QClipboard, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -4825,6 +4826,74 @@ def validate_translate_input(path: str) -> tuple[bool, str]:
         return False, f"File access error: {str(e)}"
 
 
+AI_DETECT_SUPPORTED_EXTS = {
+    ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif", ".heic", ".heif", ".avif"
+}
+
+
+def validate_ai_detect_input(path: str) -> tuple[bool, str]:
+    """
+    Bulletproof validation for AI Detect tool.
+    Checks items in exact required order:
+      1. Folder (os.path.isdir) -> "Folders are not supported. Please drop a single image file."
+      2. Missing / inaccessible file -> "File not found or cannot be accessed."
+      3. Empty 0-byte file (os.path.getsize == 0) -> "Cannot analyze an empty file (0 bytes)."
+      4. Supported image extensions ONLY -> "Unsupported file type. AI Detect only supports image files."
+      5. Genuinely readable with Pillow -> "Corrupted or unreadable image file."
+
+    Returns:
+      (is_valid: bool, error_message: str)
+    """
+    if not path or not isinstance(path, str):
+        return False, "File not found or cannot be accessed."
+
+    clean_path = path.strip()
+    if clean_path.startswith("file://") or clean_path.startswith("file:"):
+        try:
+            local = QUrl(clean_path).toLocalFile()
+            if local:
+                clean_path = local
+        except Exception:
+            pass
+    clean_path = clean_path.split("?")[0].split("#")[0]
+
+    try:
+        # 1. Folder
+        if os.path.isdir(clean_path):
+            return False, "Folders are not supported. Please drop a single image file."
+
+        # 2. Missing file
+        if not os.path.isfile(clean_path):
+            return False, "File not found or cannot be accessed."
+
+        # 3. 0-byte file
+        try:
+            if os.path.getsize(clean_path) == 0:
+                return False, "Cannot analyze an empty file (0 bytes)."
+        except OSError:
+            return False, "File not found or cannot be accessed."
+
+        # 4. Extension check
+        ext = os.path.splitext(clean_path.lower())[1]
+        if ext not in AI_DETECT_SUPPORTED_EXTS:
+            return False, "Unsupported file type. AI Detect only supports image files."
+
+        # 5. Pillow readability check
+        try:
+            with Image.open(clean_path) as img:
+                img.verify()
+            with Image.open(clean_path) as img:
+                img.load()
+        except Exception as verify_err:
+            print(f"[QuickDrop AI Detect] Image unreadable '{clean_path}': {verify_err}")
+            return False, "Corrupted or unreadable image file."
+
+        return True, ""
+    except Exception as e:
+        print(f"[QuickDrop ERROR] validate_ai_detect_input error for '{path}': {e}")
+        return False, f"File access error: {str(e)}"
+
+
 class RedactCanvasWidget(QWidget):
     """Interactive canvas allowing the user to actively drag a rectangle to redact with real-time live preview."""
 
@@ -9027,14 +9096,139 @@ class ShareDialog(QDialog):
         super().reject()
 
 
-class AIDetectorWorker(QThread):
-    """Background worker sending an image to Hugging Face AI-image-detector online API."""
+MODELS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
+ONNX_AI_MODEL_PATH = os.path.join(MODELS_DIR, "ai_detector.onnx")
 
-    API_URL = "https://api-inference.huggingface.co/models/umm-maybe/AI-image-detector"
+_CACHED_ONNX_SESSION = None
+_ONNX_SESSION_LOCK = threading.Lock()
+
+
+def get_cached_onnx_session(model_path: str | None = None):
+    """
+    Lazily loads and caches the ONNX InferenceSession using CPUExecutionProvider.
+    Thread-safe and fails gracefully if onnxruntime is missing or model file is absent.
+    """
+    target_path = model_path if model_path is not None else ONNX_AI_MODEL_PATH
+    global _CACHED_ONNX_SESSION
+    if _CACHED_ONNX_SESSION is not None:
+        return _CACHED_ONNX_SESSION
+
+    with _ONNX_SESSION_LOCK:
+        if _CACHED_ONNX_SESSION is not None:
+            return _CACHED_ONNX_SESSION
+
+        if not os.path.isfile(target_path):
+            return None
+
+        try:
+            import onnxruntime as ort
+            opts = ort.SessionOptions()
+            opts.intra_op_num_threads = 2
+            opts.inter_op_num_threads = 1
+            opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+            session = ort.InferenceSession(
+                target_path,
+                sess_options=opts,
+                providers=["CPUExecutionProvider"]
+            )
+            _CACHED_ONNX_SESSION = session
+            return _CACHED_ONNX_SESSION
+        except ImportError:
+            return None
+        except Exception as e:
+            print(f"[QuickDrop AI Detect] Failed to initialize ONNX session from '{target_path}': {e}")
+            return None
+
+
+def run_onnx_inference(session, img: Image.Image) -> float:
+    """
+    Runs ONNX inference on a PIL Image using ONLY Pillow + NumPy.
+    Dynamically determines expected input HxW and layout (NCHW vs NHWC) from session input shape.
+    Applies ImageNet normalization and softmax on output logits.
+
+    Returns:
+        ai_probability: float between 0.0 and 1.0
+    """
+    input_meta = session.get_inputs()[0]
+    shape = input_meta.shape
+
+    layout = "NCHW"
+    target_h, target_w = 224, 224  # Standard default
+    if len(shape) == 4:
+        if shape[1] in (3, 1, "num_channels", "channels"):
+            layout = "NCHW"
+            if isinstance(shape[2], int) and shape[2] > 0:
+                target_h = shape[2]
+            if isinstance(shape[3], int) and shape[3] > 0:
+                target_w = shape[3]
+        elif shape[3] in (3, 1, "num_channels", "channels"):
+            layout = "NHWC"
+            if isinstance(shape[1], int) and shape[1] > 0:
+                target_h = shape[1]
+            if isinstance(shape[2], int) and shape[2] > 0:
+                target_w = shape[2]
+        else:
+            layout = "NCHW"
+            if isinstance(shape[2], int) and shape[2] > 0:
+                target_h = shape[2]
+            if isinstance(shape[3], int) and shape[3] > 0:
+                target_w = shape[3]
+
+    resized = img.convert("RGB").resize((target_w, target_h), Image.Resampling.BICUBIC)
+    arr = np.asarray(resized, dtype=np.float32) / 255.0
+    mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+    std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+    norm = (arr - mean) / std
+
+    if layout == "NCHW":
+        tensor = np.transpose(norm, (2, 0, 1))[np.newaxis, ...].astype(np.float32)
+    else:
+        tensor = norm[np.newaxis, ...].astype(np.float32)
+
+    outputs = session.run(None, {input_meta.name: tensor})
+    logits = outputs[0]
+
+    logits_arr = np.asarray(logits, dtype=np.float32)
+    if logits_arr.ndim == 1:
+        logits_arr = logits_arr[np.newaxis, :]
+
+    if logits_arr.shape[-1] >= 2:
+        # Binary classification: index 0 = artificial/AI, index 1 = human/authentic
+        exp_vals = np.exp(logits_arr - np.max(logits_arr, axis=-1, keepdims=True))
+        probs = exp_vals / np.sum(exp_vals, axis=-1, keepdims=True)
+        ai_prob = float(probs[0, 0])
+    elif logits_arr.shape[-1] == 1:
+        val = float(logits_arr[0, 0])
+        ai_prob = float(1.0 / (1.0 + np.exp(-val)))
+    else:
+        ai_prob = 0.5
+
+    return float(np.clip(ai_prob, 0.0, 1.0))
+
+
+class AIDetectorWorker(QThread):
+    """
+    Local AI Image Analyzer with Hybrid ONNX Runtime + Forensic Fallback.
+    100% offline, zero external API keys, and zero PyTorch dependency.
+    """
 
     progress_updated = pyqtSignal(int, str)
     scan_finished = pyqtSignal(dict)
     scan_error = pyqtSignal(str)
+
+    DIFFUSION_PRESETS = {
+        (512, 512), (768, 768), (1024, 1024),
+        (1024, 1792), (1792, 1024), (896, 1152),
+        (1152, 896), (1344, 768), (768, 1344),
+        (1536, 1024), (1024, 1536),
+    }
+
+    AI_SIGNATURE_KEYWORDS = [
+        "midjourney", "dall-e", "dalle", "stable diffusion", "stablediffusion",
+        "comfyui", "automatic1111", "novelai", "firefly", "adobe firefly",
+        "flux", "imagen", "c2pa", "parameters", "prompt", "negative prompt",
+        "steps:", "cfg scale", "sampler:", "seed:", "model_hash:"
+    ]
 
     def __init__(self, file_path: str, parent=None) -> None:
         super().__init__(parent)
@@ -9045,149 +9239,312 @@ class AIDetectorWorker(QThread):
         self._is_cancelled = True
 
     def run(self) -> None:
-        if not os.path.isfile(self.file_path):
-            self.scan_error.emit(f"File not found: {self.file_path}")
-            return
-
-        api_key = (os.getenv("HF_API_KEY") or os.getenv("HUGGINGFACE_API_KEY") or "").strip()
-        if not api_key or api_key == "your_huggingface_token_here":
-            self.scan_error.emit("API Key Missing: Please set your HF_API_KEY in the .env file.")
-            return
-
         try:
-            self.progress_updated.emit(20, "Reading image bytes...")
-            with open(self.file_path, "rb") as f:
-                image_data = f.read()
+            # 1. Validation (Fail Fast)
+            is_valid, err_msg = validate_ai_detect_input(self.file_path)
+            if not is_valid:
+                self.scan_error.emit(err_msg)
+                return
 
             if self._is_cancelled or self.isInterruptionRequested():
                 return
 
-            self.progress_updated.emit(45, "Contacting Hugging Face AI detector...")
+            self.progress_updated.emit(15, "Inspecting metadata & embedded signatures...")
+            signals = []
 
-            headers = {
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/octet-stream",
-            }
+            # 2. Open image with Pillow
+            with Image.open(self.file_path) as img:
+                w, h = img.size
+                format_name = img.format or "UNKNOWN"
+                info_dict = dict(img.info) if hasattr(img, "info") and img.info else {}
 
-            self.progress_updated.emit(70, "Running deep neural classification...")
-            response = requests.post(
-                self.API_URL,
-                headers=headers,
-                data=image_data,
-                timeout=25,
-            )
+                # Signal A: Embedded AI Signatures (Fast check)
+                detected_sig = None
+                for k, v in info_dict.items():
+                    k_str = str(k).lower()
+                    v_str = str(v).lower()
+                    for kw in self.AI_SIGNATURE_KEYWORDS:
+                        if kw in k_str or kw in v_str:
+                            detected_sig = kw
+                            break
+                    if detected_sig:
+                        break
 
-            if self._is_cancelled or self.isInterruptionRequested():
-                return
+                if not detected_sig:
+                    try:
+                        file_size = os.path.getsize(self.file_path)
+                        with open(self.file_path, "rb") as raw_f:
+                            head_bytes = raw_f.read(min(file_size, 65536)).lower()
+                            raw_f.seek(max(0, file_size - 65536))
+                            tail_bytes = raw_f.read(65536).lower()
+                            combined_raw = head_bytes + b" " + tail_bytes
+                            for kw in self.AI_SIGNATURE_KEYWORDS:
+                                if kw.encode("utf-8") in combined_raw:
+                                    detected_sig = kw
+                                    break
+                    except Exception as raw_e:
+                        print(f"[QuickDrop AI Detect] Header scan warning: {raw_e}")
 
-            if response.status_code != 200:
-                error_msg = ""
+                if detected_sig:
+                    sig_signal = f"Embedded Signature: Found '{detected_sig}' in file metadata/header."
+                else:
+                    sig_signal = "Embedded Signature: No generator prompts or tool signatures found."
+
+                if self._is_cancelled or self.isInterruptionRequested():
+                    return
+
+                # Signal B: Camera Hardware EXIF Check
+                self.progress_updated.emit(35, "Checking camera hardware EXIF tags...")
+                exif_data = {}
                 try:
-                    err_payload = response.json()
-                    if isinstance(err_payload, dict):
-                        error_msg = str(err_payload.get("error", response.text))
-                    else:
-                        error_msg = str(err_payload)
+                    raw_exif = img.getexif()
+                    if raw_exif:
+                        for tag_id, value in raw_exif.items():
+                            tag_name = TAGS.get(tag_id, str(tag_id))
+                            exif_data[tag_name] = value
                 except Exception:
-                    error_msg = response.text or f"HTTP {response.status_code}: {response.reason}"
+                    pass
 
-                print(f"AI API ERROR: HTTP {response.status_code} - {error_msg}")
+                has_camera_make = bool(exif_data.get("Make"))
+                has_camera_model = bool(exif_data.get("Model"))
+                has_exposure = bool(exif_data.get("ExposureTime") or exif_data.get("FNumber") or exif_data.get("ISOSpeedRatings"))
 
-                if response.status_code == 503 or "loading" in error_msg.lower() or "warm" in error_msg.lower():
-                    self.scan_error.emit("Model is warming up, please wait 20 seconds and try again.")
-                elif response.status_code == 401:
-                    self.scan_error.emit("API Error: Unauthorized (Invalid Hugging Face API key).")
-                elif response.status_code == 403:
-                    self.scan_error.emit("API Error: Forbidden (Check Hugging Face token permissions).")
-                elif response.status_code == 429:
-                    self.scan_error.emit("API Error: Rate Limit Reached. Please wait a moment and try again.")
+                if has_camera_make or has_camera_model:
+                    make_str = str(exif_data.get("Make", "")).strip()
+                    model_str = str(exif_data.get("Model", "")).strip()
+                    camera_desc = f"{make_str} {model_str}".strip() or "Standard Camera"
+                    cam_signal = f"Camera Hardware: Real sensor metadata detected ({camera_desc})."
+                elif has_exposure:
+                    cam_signal = "Camera Hardware: Photographic exposure tags present."
                 else:
-                    self.scan_error.emit(f"API Error ({response.status_code}): {error_msg}")
-                return
+                    cam_signal = "Camera Metadata: No physical camera EXIF tags found."
 
-            data = response.json()
+                if self._is_cancelled or self.isInterruptionRequested():
+                    return
 
-            # Handle possible error dictionary inside 200 response
-            if isinstance(data, dict) and "error" in data:
-                err_text = str(data["error"])
-                print(f"AI API ERROR: {err_text}")
-                if "loading" in err_text.lower() or "warm" in err_text.lower():
-                    self.scan_error.emit("Model is warming up, please wait 20 seconds and try again.")
+                # Signal C: Diffusion-Native Dimensions
+                self.progress_updated.emit(50, "Evaluating resolution & aspect grid...")
+                if (w, h) in self.DIFFUSION_PRESETS or (h, w) in self.DIFFUSION_PRESETS:
+                    dim_signal = f"Dimensions: {w}×{h} matches standard diffusion preset."
+                elif (w % 64 == 0) and (h % 64 == 0) and (512 <= min(w, h) <= 2048):
+                    dim_signal = f"Dimensions: {w}×{h} aligns with 64px latent diffusion grid."
+                elif w > 3000 or h > 3000:
+                    dim_signal = f"Dimensions: {w}×{h} typical of high-resolution digital cameras."
                 else:
-                    self.scan_error.emit(f"API Error: {err_text}")
-                return
+                    dim_signal = f"Dimensions: {w}×{h} standard aspect ratio."
 
-            # Extract list of predictions
-            if isinstance(data, list) and len(data) > 0 and isinstance(data[0], list):
-                items = data[0]
-            elif isinstance(data, list):
-                items = data
+                if self._is_cancelled or self.isInterruptionRequested():
+                    return
+
+                # Hybrid Engine: Attempt Local ONNX Neural Inference
+                onnx_success = False
+                final_score = 50
+                note = ""
+
+                session = get_cached_onnx_session()
+                if session is not None:
+                    try:
+                        self.progress_updated.emit(70, "Running local ONNX neural inference...")
+                        ai_prob = run_onnx_inference(session, img)
+                        onnx_pct = int(round(ai_prob * 100))
+
+                        # Hybrid weighting: If explicit AI generator metadata was found,
+                        # ensure the score reflects the indisputable presence of the signature (>= 95%)
+                        if detected_sig:
+                            final_score = max(onnx_pct, 95)
+                        else:
+                            # If camera hardware was detected and model gave a low-mid score, respect camera authenticity
+                            if (has_camera_make or has_camera_model) and onnx_pct < 60:
+                                final_score = max(2, onnx_pct - 5)
+                            else:
+                                final_score = onnx_pct
+
+                        final_score = int(max(1, min(99, final_score)))
+
+                        signals.append(f"ONNX Model Prediction: {onnx_pct}% synthetic probability.")
+                        signals.append(sig_signal)
+                        signals.append(cam_signal)
+                        signals.append(dim_signal)
+
+                        cam_val = camera_desc if (has_camera_make or has_camera_model) else ("Exposure tags present" if has_exposure else "None detected")
+                        structured_signals = [
+                            {
+                                "label": "ONNX MODEL",
+                                "value": f"{onnx_pct}% synthetic",
+                                "status": "red" if onnx_pct >= 70 else ("amber" if onnx_pct >= 40 else "green"),
+                            },
+                            {
+                                "label": "SIGNATURES",
+                                "value": f"Found '{detected_sig}'" if detected_sig else "None detected",
+                                "status": "red" if detected_sig else "green",
+                            },
+                            {
+                                "label": "CAMERA EXIF",
+                                "value": cam_val,
+                                "status": "green" if (has_camera_make or has_camera_model or has_exposure) else "neutral",
+                            },
+                            {
+                                "label": "RESOLUTION",
+                                "value": f"{w} × {h}" + (" (Diffusion)" if (w, h) in self.DIFFUSION_PRESETS or (h, w) in self.DIFFUSION_PRESETS else ""),
+                                "status": "amber" if (w, h) in self.DIFFUSION_PRESETS or (h, w) in self.DIFFUSION_PRESETS else "neutral",
+                            },
+                        ]
+
+                        note = "Local ONNX AI Model (Offline)"
+                        onnx_success = True
+                    except Exception as onnx_e:
+                        print(f"[QuickDrop AI Detect] ONNX inference warning, falling back to forensics: {onnx_e}")
+                        onnx_success = False
+
+                if not onnx_success:
+                    # Seamless Fallback to Pillow+NumPy Forensics
+                    self.progress_updated.emit(75, "Performing 2D FFT & sensor noise forensics...")
+                    score = 35.0
+                    signals.append(sig_signal)
+                    signals.append(cam_signal)
+                    signals.append(dim_signal)
+
+                    if detected_sig:
+                        score += 55.0
+
+                    if has_camera_make or has_camera_model:
+                        score -= 25.0
+                    elif has_exposure:
+                        score -= 15.0
+                    else:
+                        score += 10.0
+
+                    if (w, h) in self.DIFFUSION_PRESETS or (h, w) in self.DIFFUSION_PRESETS:
+                        score += 18.0
+                    elif (w % 64 == 0) and (h % 64 == 0) and (512 <= min(w, h) <= 2048):
+                        score += 8.0
+                    elif w > 3000 or h > 3000:
+                        score -= 10.0
+
+                    high_ratio = 0.05
+                    lap_var = 100.0
+                    noise_corr = 0.0
+
+                    try:
+                        resized = img.resize((512, 512), Image.Resampling.BICUBIC).convert("RGB")
+                        arr = np.asarray(resized, dtype=np.float32)
+                        gray = 0.2989 * arr[:, :, 0] + 0.5870 * arr[:, :, 1] + 0.1140 * arr[:, :, 2]
+
+                        # 2D FFT
+                        F = np.fft.fft2(gray)
+                        Fshift = np.fft.fftshift(F)
+                        mag = np.abs(Fshift)
+                        cy, cx = 256, 256
+                        y, x = np.ogrid[:512, :512]
+                        r = np.hypot(x - cx, y - cy)
+                        total_mag = float(np.sum(mag)) + 1e-8
+                        high_ratio = float(np.sum(mag[r >= 180])) / total_mag
+
+                        # Laplacian variance
+                        lap = gray[1:-1, 2:] + gray[1:-1, :-2] + gray[2:, 1:-1] + gray[:-2, 1:-1] - 4 * gray[1:-1, 1:-1]
+                        lap_var = float(np.var(lap))
+
+                        # Noise residual cross-channel correlation
+                        smooth_r = (arr[1:-1, 2:, 0] + arr[1:-1, :-2, 0] + arr[2:, 1:-1, 0] + arr[:-2, 1:-1, 0]) / 4.0
+                        smooth_g = (arr[1:-1, 2:, 1] + arr[1:-1, :-2, 1] + arr[2:, 1:-1, 1] + arr[:-2, 1:-1, 1]) / 4.0
+                        noise_r = arr[1:-1, 1:-1, 0] - smooth_r
+                        noise_g = arr[1:-1, 1:-1, 1] - smooth_g
+
+                        std_r = float(np.std(noise_r))
+                        std_g = float(np.std(noise_g))
+                        if std_r > 1e-5 and std_g > 1e-5:
+                            c_val = np.corrcoef(noise_r.ravel(), noise_g.ravel())[0, 1]
+                            noise_corr = float(c_val) if not np.isnan(c_val) else 0.0
+                        else:
+                            noise_corr = 0.0
+
+                        if high_ratio < 0.018 and lap_var < 80.0:
+                            score += 12.0
+                            signals.append("Frequency Spectrum: High-frequency suppression (smooth synthetic textures).")
+                        elif high_ratio > 0.12:
+                            score -= 8.0
+                            signals.append("Frequency Spectrum: Natural high-frequency distribution and fine edge details.")
+                        else:
+                            signals.append("Frequency Spectrum: Balanced texture frequency response.")
+
+                        if abs(noise_corr) > 0.72:
+                            score += 12.0
+                            signals.append("Sensor Noise: High cross-channel residual correlation (latent decoder artifact).")
+                        elif abs(noise_corr) < 0.38 and std_r > 1.0:
+                            score -= 8.0
+                            signals.append("Sensor Noise: Natural physical sensor noise distribution.")
+                        else:
+                            signals.append("Sensor Noise: Moderate noise pattern.")
+
+                    except Exception as np_e:
+                        print(f"[QuickDrop AI Detect] NumPy analysis warning: {np_e}")
+                        signals.append("Frequency & Noise: Completed basic statistical scan.")
+
+                    final_score = int(max(4, min(98, round(score))))
+                    note = "Forensic fallback (place ai_detector.onnx in models/ for high accuracy)."
+
+                    cam_val = camera_desc if (has_camera_make or has_camera_model) else ("Exposure tags present" if has_exposure else "None detected")
+                    structured_signals = [
+                        {
+                            "label": "SIGNATURES",
+                            "value": f"Found '{detected_sig}'" if detected_sig else "None detected",
+                            "status": "red" if detected_sig else "green",
+                        },
+                        {
+                            "label": "CAMERA EXIF",
+                            "value": cam_val,
+                            "status": "green" if (has_camera_make or has_camera_model or has_exposure) else "neutral",
+                        },
+                        {
+                            "label": "RESOLUTION",
+                            "value": f"{w} × {h}" + (" (Diffusion)" if (w, h) in self.DIFFUSION_PRESETS or (h, w) in self.DIFFUSION_PRESETS else ""),
+                            "status": "amber" if (w, h) in self.DIFFUSION_PRESETS or (h, w) in self.DIFFUSION_PRESETS else "neutral",
+                        },
+                        {
+                            "label": "FREQUENCY",
+                            "value": "Suppressed high-freq" if (high_ratio < 0.018 and lap_var < 80.0) else "Natural spectrum",
+                            "status": "red" if (high_ratio < 0.018 and lap_var < 80.0) else "green",
+                        },
+                        {
+                            "label": "SENSOR NOISE",
+                            "value": "Synthetic artifact" if abs(noise_corr) > 0.72 else "Natural sensor noise",
+                            "status": "red" if abs(noise_corr) > 0.72 else "green",
+                        },
+                    ]
+
+            # Determine verdict according to requirement:
+            # >= 70%: "Likely AI-Generated"
+            # 40% - 69%: "Uncertain / Possibly Edited"
+            # < 40%: "Likely Authentic / Natural"
+            if final_score >= 70:
+                verdict = "Likely AI-Generated"
+                result_str = f"Likely AI-Generated: {final_score}%"
+            elif final_score >= 40:
+                verdict = "Uncertain / Possibly Edited"
+                result_str = f"Uncertain: {final_score}%"
             else:
-                items = []
-
-            if not items:
-                err_msg = "Empty response received from AI model."
-                print(f"AI API ERROR: {err_msg}")
-                self.scan_error.emit(f"API Error: {err_msg}")
-                return
-
-            self.progress_updated.emit(95, "Evaluating prediction scores...")
-
-            artificial_score = 0.0
-            human_score = 0.0
-
-            for item in items:
-                if not isinstance(item, dict):
-                    continue
-                lbl = str(item.get("label", "")).lower().strip()
-                score = float(item.get("score", 0.0))
-                if any(k in lbl for k in ("artificial", "ai", "fake", "synthetic", "generated")):
-                    artificial_score = max(artificial_score, score)
-                elif any(k in lbl for k in ("human", "real", "authentic", "natural")):
-                    human_score = max(human_score, score)
-
-            # Fallback if specific labels not matched
-            if artificial_score == 0.0 and human_score == 0.0:
-                top_item = max(items, key=lambda x: x.get("score", 0.0) if isinstance(x, dict) else 0.0)
-                lbl = str(top_item.get("label", "")).lower().strip()
-                score = float(top_item.get("score", 0.0))
-                if any(k in lbl for k in ("art", "ai", "synth", "fake")):
-                    artificial_score = score
-                else:
-                    human_score = score
-
-            is_ai = artificial_score >= human_score
-            if is_ai:
-                confidence = int(round(artificial_score * 100))
-                result_str = f"⚠️ AI Generated: {confidence}% Confidence"
-                detail = f"Hugging Face neural classifier detected synthetic image patterns ({confidence}% confidence)."
-            else:
-                confidence = int(round(human_score * 100)) if human_score > 0 else int(round((1.0 - artificial_score) * 100))
-                result_str = f"✅ Authentic: {confidence}%"
-                detail = f"Hugging Face neural classifier verified natural photographic sensor patterns ({confidence}% confidence)."
+                verdict = "Likely Authentic / Natural"
+                result_str = f"Likely Authentic: {100 - final_score}% Natural"
 
             self.progress_updated.emit(100, "Analysis complete!")
             self.scan_finished.emit({
                 "file_path": self.file_path,
-                "is_ai": is_ai,
-                "confidence": confidence,
+                "score": final_score,
+                "verdict": verdict,
                 "result_str": result_str,
-                "detail": detail,
+                "signals": signals,
+                "structured_signals": structured_signals,
+                "note": note
             })
 
-        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
-            print(f"AI API ERROR: {e}")
-            self.scan_error.emit("Internet not available: Please check your network connection.")
-        except requests.exceptions.RequestException as e:
-            print(f"AI API ERROR: {e}")
-            self.scan_error.emit("Internet not available: Please check your network connection.")
         except Exception as e:
-            print(f"AI API ERROR: {e}")
-            self.scan_error.emit(f"Error: {e}")
+            print(f"[QuickDrop ERROR] AIDetectorWorker fatal exception: {e}")
+            traceback.print_exc()
+            self.scan_error.emit(f"Analysis failed: {str(e)}")
 
 
 class AIDetectDialog(QDialog):
-    """Frameless modern light-themed dialog for deep AI image detection."""
+    """Frameless modern light-themed dialog for deep local forensic AI image detection."""
 
     def __init__(self, file_path: str, parent=None) -> None:
         super().__init__(parent)
@@ -9201,8 +9558,9 @@ class AIDetectDialog(QDialog):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setFixedWidth(410)
+        self.setFixedWidth(440)
 
+        self._sync_modal_open(True)
         self._setup_ui()
         self.adjustSize()
         self._center_on_screen()
@@ -9214,6 +9572,20 @@ class AIDetectDialog(QDialog):
         self.worker.scan_error.connect(self._on_error)
         self.worker.start()
 
+    def _sync_modal_open(self, is_open: bool) -> None:
+        try:
+            if self.parent():
+                if hasattr(self.parent(), "_modal_open"):
+                    self.parent()._modal_open = is_open
+                if hasattr(self.parent(), "_bridge") and hasattr(self.parent()._bridge, "set_modal_open"):
+                    self.parent()._bridge.set_modal_open(is_open)
+                if hasattr(self.parent(), "page"):
+                    self.parent().page().runJavaScript(
+                        f"if (window.notifyModalState) window.notifyModalState({json.dumps(is_open)});"
+                    )
+        except Exception as e:
+            print(f"[QuickDrop ERROR] AIDetectDialog _sync_modal_open error: {e}")
+
     def _setup_ui(self) -> None:
         outer_layout = QVBoxLayout(self)
         outer_layout.setContentsMargins(10, 10, 10, 10)
@@ -9222,101 +9594,136 @@ class AIDetectDialog(QDialog):
         container.setObjectName("aiDetectContainer")
         container.setStyleSheet("""
             #aiDetectContainer {
-                background-color: #ffffff;
-                border: 1px solid rgba(0, 0, 0, 0.12);
-                border-radius: 18px;
+                background-color: #FFFFFF;
+                border: 1px solid #E5E7EB;
+                border-radius: 20px;
             }
             QLabel {
-                color: #1e293b;
+                color: #111827;
                 font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
             }
         """)
 
         shadow = QGraphicsDropShadowEffect(container)
-        shadow.setBlurRadius(24)
-        shadow.setColor(QColor(0, 0, 0, 45))
-        shadow.setOffset(0, 4)
+        shadow.setBlurRadius(36)
+        shadow.setColor(QColor(0, 0, 0, 30))
+        shadow.setOffset(0, 8)
         container.setGraphicsEffect(shadow)
 
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(22, 18, 22, 18)
-        layout.setSpacing(12)
+        layout.setContentsMargins(22, 20, 22, 20)
+        layout.setSpacing(14)
 
-        # Header: Title + Close Button
+        # ── Header: Title with Inline SVG Icon + Minimal Close Button ──
         header_layout = QHBoxLayout()
-        header_layout.addSpacing(24)
+        header_layout.setSpacing(8)
 
-        title_label = QLabel("🧠 AI Image Detector")
-        title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title_label.setStyleSheet("font-size: 16px; font-weight: bold; color: #1e293b;")
+        icon_lbl = QLabel()
+        icon_lbl.setFixedSize(18, 18)
+        scan_svg = b"""<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FF5500" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3.5"/>
+            <path d="M3 9V5a2 2 0 0 1 2-2h4"/>
+            <path d="M15 3h4a2 2 0 0 1 2 2v4"/>
+            <path d="M21 15v4a2 2 0 0 1-2 2h-4"/>
+            <path d="M9 21H5a2 2 0 0 1-2-2v-4"/>
+        </svg>"""
+        try:
+            svg_ren = QSvgRenderer(scan_svg)
+            icon_pix = QPixmap(18, 18)
+            icon_pix.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(icon_pix)
+            svg_ren.render(painter)
+            painter.end()
+            icon_lbl.setPixmap(icon_pix)
+        except Exception:
+            icon_lbl.setText("")
+        header_layout.addWidget(icon_lbl)
+
+        title_label = QLabel("AI Image Inspector")
+        title_label.setStyleSheet("font-size: 15px; font-weight: 600; color: #111827; letter-spacing: -0.2px;")
         header_layout.addWidget(title_label)
 
+        header_layout.addStretch()
+
         close_btn = QPushButton("✕")
-        close_btn.setFixedSize(24, 24)
+        close_btn.setFixedSize(26, 26)
         close_btn.setStyleSheet("""
             QPushButton {
                 background: transparent;
-                color: rgba(0, 0, 0, 0.4);
-                font-size: 13px;
-                font-weight: bold;
+                color: #9CA3AF;
+                font-size: 14px;
+                font-weight: 500;
                 border: none;
-                border-radius: 12px;
+                border-radius: 6px;
             }
             QPushButton:hover {
-                background: rgba(0, 0, 0, 0.08);
-                color: #1e293b;
+                background: rgba(0, 0, 0, 0.06);
+                color: #111827;
             }
         """)
         close_btn.clicked.connect(self.reject)
         header_layout.addWidget(close_btn)
         layout.addLayout(header_layout)
 
-        # File info banner with thumbnail
-        file_banner = QFrame()
-        file_banner.setStyleSheet("""
-            QFrame {
-                background-color: #f8fafc;
-                border: 1px solid #e2e8f0;
-                border-radius: 10px;
-                padding: 6px;
+        # ── Compact File Info Strip (Single sleek row) ──
+        file_strip = QFrame()
+        file_strip.setObjectName("fileStripFrame")
+        file_strip.setStyleSheet("""
+            #fileStripFrame {
+                background-color: #F9FAFB;
+                border: 1px solid #E5E7EB;
+                border-radius: 12px;
             }
         """)
-        banner_layout = QHBoxLayout(file_banner)
-        banner_layout.setContentsMargins(10, 6, 10, 6)
+        strip_layout = QHBoxLayout(file_strip)
+        strip_layout.setContentsMargins(10, 10, 12, 10)
+        strip_layout.setSpacing(12)
 
         thumb_lbl = QLabel()
+        thumb_lbl.setFixedSize(48, 48)
         pix = QPixmap(self.file_path)
+        thumb_pix = QPixmap(48, 48)
+        thumb_pix.fill(Qt.GlobalColor.transparent)
+        tp = QPainter(thumb_pix)
+        tp.setRenderHint(QPainter.RenderHint.Antialiasing)
+        tpath = QPainterPath()
+        tpath.addRoundedRect(0.0, 0.0, 48.0, 48.0, 8.0, 8.0)
+        tp.setClipPath(tpath)
         if not pix.isNull():
-            thumb = pix.scaled(44, 44, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            thumb_lbl.setPixmap(thumb)
-            thumb_lbl.setStyleSheet("border-radius: 6px; border: 1px solid #cbd5e1;")
+            scaled = pix.scaled(48, 48, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+            sx = max(0, (scaled.width() - 48) // 2)
+            sy = max(0, (scaled.height() - 48) // 2)
+            tp.drawPixmap(0, 0, scaled, sx, sy, 48, 48)
         else:
-            thumb_lbl.setText("🖼️")
-            thumb_lbl.setStyleSheet("font-size: 22px;")
-        banner_layout.addWidget(thumb_lbl)
+            tp.fillRect(0, 0, 48, 48, QColor(243, 244, 246))
+        tp.end()
+        thumb_lbl.setPixmap(thumb_pix)
+        thumb_lbl.setStyleSheet("border: 1px solid #E5E7EB; border-radius: 8px;")
+        strip_layout.addWidget(thumb_lbl)
 
         file_details = QVBoxLayout()
-        file_details.setSpacing(2)
+        file_details.setSpacing(3)
         filename = os.path.basename(self.file_path)
         name_lbl = QLabel(filename)
-        name_lbl.setStyleSheet("font-weight: 600; font-size: 13px; color: #0f172a;")
+        name_lbl.setStyleSheet("font-weight: 600; font-size: 13px; color: #111827;")
         size_bytes = os.path.getsize(self.file_path) if os.path.isfile(self.file_path) else 0
-        meta_str = f"{pix.width()}×{pix.height()} • {self._format_size(size_bytes)}" if not pix.isNull() else self._format_size(size_bytes)
+        meta_str = f"{pix.width()} × {pix.height()} · {self._format_size(size_bytes)}" if not pix.isNull() else self._format_size(size_bytes)
         meta_lbl = QLabel(meta_str)
-        meta_lbl.setStyleSheet("font-size: 11px; color: #64748b;")
+        meta_lbl.setStyleSheet("font-size: 11px; color: #6B7280;")
         file_details.addWidget(name_lbl)
         file_details.addWidget(meta_lbl)
-        banner_layout.addLayout(file_details)
-        banner_layout.addStretch()
+        strip_layout.addLayout(file_details)
+        strip_layout.addStretch()
 
-        layout.addWidget(file_banner)
+        layout.addWidget(file_strip)
 
-        # Scanning Card (Active during scan)
+        # ── Scanning Card (Active during scan) ──
         self.scan_card = QFrame()
+        self.scan_card.setObjectName("scanCard")
         self.scan_card.setStyleSheet("""
-            QFrame {
-                background-color: #f8fafc;
-                border: 1px solid #e2e8f0;
+            #scanCard {
+                background-color: #F9FAFB;
+                border: 1px solid #E5E7EB;
                 border-radius: 12px;
             }
         """)
@@ -9324,78 +9731,103 @@ class AIDetectDialog(QDialog):
         scan_card_layout.setContentsMargins(16, 14, 16, 14)
         scan_card_layout.setSpacing(10)
 
-        self.status_title = QLabel("Scanning pixels...")
+        self.status_title = QLabel("Analyzing pixel forensics & neural features...")
         self.status_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.status_title.setStyleSheet("font-size: 13px; font-weight: 600; color: #1e293b;")
+        self.status_title.setStyleSheet("font-size: 13px; font-weight: 600; color: #111827;")
         scan_card_layout.addWidget(self.status_title)
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(10)
-        self.progress_bar.setFixedHeight(8)
+        self.progress_bar.setFixedHeight(6)
         self.progress_bar.setTextVisible(False)
         self.progress_bar.setStyleSheet("""
             QProgressBar {
-                background-color: #e2e8f0;
+                background-color: #E5E7EB;
                 border: none;
-                border-radius: 4px;
+                border-radius: 3px;
             }
             QProgressBar::chunk {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ff7300, stop:1 #e04b00);
-                border-radius: 4px;
+                background-color: #FF5500;
+                border-radius: 3px;
             }
         """)
         scan_card_layout.addWidget(self.progress_bar)
 
-        self.status_detail = QLabel("Initializing neural inspection...")
+        self.status_detail = QLabel("Inspecting image artifacts and frequency spectrum...")
         self.status_detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.status_detail.setWordWrap(True)
-        self.status_detail.setStyleSheet("font-size: 11px; color: #64748b;")
+        self.status_detail.setStyleSheet("font-size: 11px; color: #6B7280;")
         scan_card_layout.addWidget(self.status_detail)
 
         layout.addWidget(self.scan_card)
 
-        # Result Card (Hidden until finished)
+        # ── Hero Verdict Card (Hidden until finished) ──
         self.result_card = QFrame()
+        self.result_card.setObjectName("resultCard")
+        self.result_card.setStyleSheet("""
+            #resultCard {
+                background-color: #F9FAFB;
+                border: 1px solid #E5E7EB;
+                border-radius: 14px;
+            }
+        """)
         self.result_card.hide()
         result_card_layout = QVBoxLayout(self.result_card)
         result_card_layout.setContentsMargins(16, 14, 16, 14)
-        result_card_layout.setSpacing(10)
+        result_card_layout.setSpacing(12)
 
-        self.result_pill = QLabel()
-        self.result_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.result_pill.setWordWrap(True)
-        result_card_layout.addWidget(self.result_pill)
+        # Top row: Status pill on left, Large bold percentage on right
+        verdict_top_row = QHBoxLayout()
+        self.verdict_pill = QLabel()
+        self.verdict_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        verdict_top_row.addWidget(self.verdict_pill)
 
+        verdict_top_row.addStretch()
+
+        self.percentage_lbl = QLabel()
+        self.percentage_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        verdict_top_row.addWidget(self.percentage_lbl)
+        result_card_layout.addLayout(verdict_top_row)
+
+        # Confidence Bar with smooth rounded caps (height: 6px)
         self.confidence_bar = QProgressBar()
         self.confidence_bar.setRange(0, 100)
-        self.confidence_bar.setFixedHeight(8)
+        self.confidence_bar.setFixedHeight(6)
         self.confidence_bar.setTextVisible(False)
         result_card_layout.addWidget(self.confidence_bar)
 
-        self.result_detail = QLabel()
-        self.result_detail.setWordWrap(True)
-        self.result_detail.setStyleSheet("font-size: 11.5px; color: #475569; line-height: 1.4;")
-        result_card_layout.addWidget(self.result_detail)
+        # Structured Key-Value Signal Rows (separated by subtle hairlines)
+        self.signals_lbl = QLabel()
+        self.signals_lbl.setTextFormat(Qt.TextFormat.RichText)
+        self.signals_lbl.setWordWrap(True)
+        result_card_layout.addWidget(self.signals_lbl)
 
         layout.addWidget(self.result_card)
 
-        # Bottom Button
+        # ── Subtle Engine Footer Caption ──
+        self.engine_footer = QLabel()
+        self.engine_footer.setTextFormat(Qt.TextFormat.RichText)
+        self.engine_footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.engine_footer.hide()
+        layout.addWidget(self.engine_footer)
+
+        # ── Primary Action Button (Sleek Clean Style) ──
         self.action_btn = QPushButton("Cancel")
         self.action_btn.setStyleSheet("""
             QPushButton {
-                background-color: rgba(0, 0, 0, 0.06);
-                color: #475569;
-                border: none;
-                border-radius: 8px;
-                padding: 9px;
-                font-weight: 600;
+                background-color: #F3F4F6;
+                color: #6B7280;
+                border: 1px solid #E5E7EB;
+                border-radius: 10px;
+                padding: 10px 16px;
+                font-weight: 500;
                 font-size: 13px;
                 margin-top: 4px;
             }
             QPushButton:hover {
-                background-color: rgba(0, 0, 0, 0.1);
-                color: #1e293b;
+                background-color: #E5E7EB;
+                color: #111827;
             }
         """)
         self.action_btn.clicked.connect(self.reject)
@@ -9410,86 +9842,180 @@ class AIDetectDialog(QDialog):
     def _on_finished(self, data: dict) -> None:
         self.scan_card.hide()
 
-        is_ai = data.get("is_ai", False)
-        confidence = data.get("confidence", 90)
-        result_str = data.get("result_str", "")
-        detail = data.get("detail", "")
+        score = data.get("score", 50)
+        verdict = data.get("verdict", "Uncertain / Possibly Edited")
+        structured_signals = data.get("structured_signals") or []
+        note = data.get("note", "Local ONNX AI Model (Offline)")
 
-        self.result_pill.setText(result_str)
-        if is_ai:
-            self.result_card.setStyleSheet("""
-                QFrame {
-                    background-color: #fef2f2;
-                    border: 1px solid #fecaca;
-                    border-radius: 12px;
-                }
+        # Fallback parsing for structured signals if not directly provided
+        if not structured_signals:
+            for s in data.get("signals", []):
+                if ":" in s:
+                    parts = s.split(":", 1)
+                    lbl = parts[0].strip().upper()
+                    val = parts[1].strip()
+                    val_lower = val.lower()
+                    status = "green" if any(w in val_lower for w in ["natural", "real", "authentic"]) else ("red" if any(w in val_lower for w in ["synthetic", "found", "artifact"]) else "neutral")
+                    structured_signals.append({"label": lbl, "value": val, "status": status})
+
+        # Hero Verdict Card & Accurate Confidence Bar matching displayed percentage
+        if score >= 70:
+            displayed_pct = score
+            self.verdict_pill.setText("LIKELY AI-GENERATED")
+            self.verdict_pill.setStyleSheet("""
+                background-color: #FEF2F2;
+                color: #DC2626;
+                border: 1px solid #FECACA;
+                border-radius: 6px;
+                padding: 4px 9px;
+                font-size: 11px;
+                font-weight: 700;
+                letter-spacing: 0.6px;
             """)
-            self.result_pill.setStyleSheet("""
-                font-size: 15px;
-                font-weight: bold;
-                color: #dc2626;
-                padding: 4px;
+            self.percentage_lbl.setText(f"{displayed_pct}%")
+            self.percentage_lbl.setStyleSheet("""
+                font-size: 24px;
+                font-weight: 800;
+                color: #DC2626;
+                font-family: ui-monospace, SFMono-Regular, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto;
             """)
             self.confidence_bar.setStyleSheet("""
                 QProgressBar {
-                    background-color: #fee2e2;
+                    background-color: #E5E7EB;
                     border: none;
-                    border-radius: 4px;
+                    border-radius: 3px;
                 }
                 QProgressBar::chunk {
-                    background-color: #dc2626;
-                    border-radius: 4px;
+                    background-color: #EF4444;
+                    border-radius: 3px;
                 }
             """)
+            self.confidence_bar.setValue(displayed_pct)
+        elif score >= 40:
+            displayed_pct = score
+            self.verdict_pill.setText("UNCERTAIN")
+            self.verdict_pill.setStyleSheet("""
+                background-color: #FFFBEB;
+                color: #D97706;
+                border: 1px solid #FDE68A;
+                border-radius: 6px;
+                padding: 4px 9px;
+                font-size: 11px;
+                font-weight: 700;
+                letter-spacing: 0.6px;
+            """)
+            self.percentage_lbl.setText(f"{displayed_pct}%")
+            self.percentage_lbl.setStyleSheet("""
+                font-size: 24px;
+                font-weight: 800;
+                color: #D97706;
+                font-family: ui-monospace, SFMono-Regular, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto;
+            """)
+            self.confidence_bar.setStyleSheet("""
+                QProgressBar {
+                    background-color: #E5E7EB;
+                    border: none;
+                    border-radius: 3px;
+                }
+                QProgressBar::chunk {
+                    background-color: #F59E0B;
+                    border-radius: 3px;
+                }
+            """)
+            self.confidence_bar.setValue(displayed_pct)
         else:
-            self.result_card.setStyleSheet("""
-                QFrame {
-                    background-color: #f0fdf4;
-                    border: 1px solid #bbf7d0;
-                    border-radius: 12px;
-                }
+            displayed_pct = 100 - score
+            self.verdict_pill.setText("LIKELY AUTHENTIC")
+            self.verdict_pill.setStyleSheet("""
+                background-color: #ECFDF5;
+                color: #059669;
+                border: 1px solid #A7F3D0;
+                border-radius: 6px;
+                padding: 4px 9px;
+                font-size: 11px;
+                font-weight: 700;
+                letter-spacing: 0.6px;
             """)
-            self.result_pill.setStyleSheet("""
-                font-size: 15px;
-                font-weight: bold;
-                color: #16a34a;
-                padding: 4px;
+            self.percentage_lbl.setText(f"{displayed_pct}%")
+            self.percentage_lbl.setStyleSheet("""
+                font-size: 24px;
+                font-weight: 800;
+                color: #059669;
+                font-family: ui-monospace, SFMono-Regular, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto;
             """)
             self.confidence_bar.setStyleSheet("""
                 QProgressBar {
-                    background-color: #dcfce7;
+                    background-color: #E5E7EB;
                     border: none;
-                    border-radius: 4px;
+                    border-radius: 3px;
                 }
                 QProgressBar::chunk {
-                    background-color: #16a34a;
-                    border-radius: 4px;
+                    background-color: #10B981;
+                    border-radius: 3px;
                 }
             """)
+            self.confidence_bar.setValue(displayed_pct)
 
-        self.confidence_bar.setValue(confidence)
         self.confidence_bar.show()
-        self.result_detail.setText(detail)
+
+        # Render structured key-value signal rows
+        table_rows = []
+        for item in structured_signals:
+            lbl = item.get("label", "SIGNAL")
+            val = item.get("value", "N/A")
+            status = item.get("status", "neutral")
+            dot_color = "#10B981" if status == "green" else ("#EF4444" if status == "red" else ("#F59E0B" if status == "amber" else "#6B7280"))
+            table_rows.append(
+                f'<tr>'
+                f'<td style="border-bottom: 1px solid rgba(0, 0, 0, 0.06); padding: 8px 0; text-align: left;">'
+                f'<span style="color: {dot_color}; font-size: 9px; vertical-align: middle;">●</span>&nbsp;&nbsp;'
+                f'<span style="font-size: 11px; font-weight: 700; color: #6B7280; letter-spacing: 0.5px;">{lbl}</span>'
+                f'</td>'
+                f'<td style="border-bottom: 1px solid rgba(0, 0, 0, 0.06); padding: 8px 0; text-align: right; color: #111827; font-size: 12px; font-weight: 500;">'
+                f'{val}'
+                f'</td>'
+                f'</tr>'
+            )
+        table_html = f'<table width="100%" cellpadding="6" cellspacing="0" style="border-collapse: collapse; margin-top: 4px;">{"".join(table_rows)}</table>'
+        self.signals_lbl.setText(table_html)
         self.result_card.show()
 
-        # Update button to Done
+        # Engine footer caption above button
+        if "Local ONNX" in note:
+            footer_html = (
+                '<div style="text-align: center; margin-top: 8px; margin-bottom: 2px;">'
+                '<span style="color: #6B7280; font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;">'
+                '<span style="color: #10B981; font-size: 9px; vertical-align: middle;">●</span> Engine: Local ONNX (Offline)'
+                '</span></div>'
+            )
+        else:
+            footer_html = (
+                '<div style="text-align: center; margin-top: 8px; margin-bottom: 2px;">'
+                '<span style="color: #6B7280; font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;">'
+                '<span style="color: #F59E0B; font-size: 9px; vertical-align: middle;">●</span> Engine: Forensic Fallback (Offline)'
+                '</span></div>'
+            )
+        self.engine_footer.setText(footer_html)
+        self.engine_footer.show()
+
+        # Update action button to QuickDrop signature orange Done button
         self.action_btn.setText("Done")
         self.action_btn.setStyleSheet("""
             QPushButton {
-                background-color: #ff5500;
-                color: #ffffff;
+                background-color: #FF5500;
+                color: #FFFFFF;
                 border: none;
-                border-radius: 8px;
-                padding: 9px;
-                font-weight: bold;
+                border-radius: 10px;
+                padding: 10px 16px;
+                font-weight: 600;
                 font-size: 13px;
-                margin-top: 4px;
+                margin-top: 6px;
             }
             QPushButton:hover {
-                background-color: #ff661a;
+                background-color: #FF661A;
             }
             QPushButton:pressed {
-                background-color: #e04b00;
+                background-color: #E04B00;
             }
         """)
         try:
@@ -9503,39 +10029,43 @@ class AIDetectDialog(QDialog):
     def _on_error(self, err_msg: str) -> None:
         self.scan_card.hide()
         self.result_card.setStyleSheet("""
-            QFrame {
-                background-color: #fef2f2;
-                border: 1px solid #fecaca;
-                border-radius: 12px;
+            #resultCard {
+                background-color: #FEF2F2;
+                border: 1px solid #FECACA;
+                border-radius: 14px;
             }
         """)
-        self.result_pill.setText("⚠️ Scan Error")
-        self.result_pill.setStyleSheet("""
-            font-size: 15px;
-            font-weight: bold;
-            color: #dc2626;
-            padding: 4px;
+        self.verdict_pill.setText("SCAN ERROR")
+        self.verdict_pill.setStyleSheet("""
+            background-color: #FEF2F2;
+            color: #DC2626;
+            border: 1px solid #FECACA;
+            border-radius: 6px;
+            padding: 4px 9px;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.6px;
         """)
+        self.percentage_lbl.setText("")
         self.confidence_bar.hide()
-        self.result_detail.setText(err_msg)
-        self.result_detail.setStyleSheet("font-size: 11.5px; color: #b91c1c; line-height: 1.4;")
+        self.signals_lbl.setText(f'<div style="color: #DC2626; font-size: 12px; padding: 10px 0;">{err_msg}</div>')
         self.result_card.show()
 
         self.action_btn.setText("Close")
         self.action_btn.setStyleSheet("""
             QPushButton {
-                background-color: rgba(0, 0, 0, 0.08);
-                color: #334155;
-                border: none;
-                border-radius: 8px;
-                padding: 9px;
+                background-color: #F3F4F6;
+                color: #111827;
+                border: 1px solid #E5E7EB;
+                border-radius: 10px;
+                padding: 10px 16px;
                 font-weight: 600;
                 font-size: 13px;
-                margin-top: 4px;
+                margin-top: 6px;
             }
             QPushButton:hover {
-                background-color: rgba(0, 0, 0, 0.12);
-                color: #0f172a;
+                background-color: #E5E7EB;
+                color: #111827;
             }
         """)
         try:
@@ -9593,6 +10123,7 @@ class AIDetectDialog(QDialog):
             super().keyPressEvent(event)
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        self._sync_modal_open(False)
         if hasattr(self, "worker") and self.worker and self.worker.isRunning():
             self.worker.cancel()
             self.worker.requestInterruption()
@@ -9600,11 +10131,16 @@ class AIDetectDialog(QDialog):
         super().closeEvent(event)
 
     def reject(self) -> None:
+        self._sync_modal_open(False)
         if hasattr(self, "worker") and self.worker and self.worker.isRunning():
             self.worker.cancel()
             self.worker.requestInterruption()
             self.worker.wait(1000)
         super().reject()
+
+    def accept(self) -> None:
+        self._sync_modal_open(False)
+        super().accept()
 
 
 class ZoomLockedWebEngineView(QWebEngineView):
@@ -14075,18 +14611,46 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
         )
 
     def _open_ai_detect(self, file_path: str) -> None:
-        """Open the AI Image Detector dialog with simulated deep neural analysis."""
-        if not os.path.isfile(file_path):
-            print(f"[QuickDrop AI Detect] File not found: '{file_path}'")
+        """Open the AI Image Detector dialog with local forensic image analysis."""
+        is_valid, err_msg = validate_ai_detect_input(file_path)
+        if not is_valid:
+            print(f"[QuickDrop AI Detect] Input validation rejected '{file_path}': {err_msg}")
+            self.page().runJavaScript(
+                f"if (window.showToast) window.showToast({json.dumps(err_msg)}, 'error');"
+            )
             return
-        dialog = AIDetectDialog(file_path, self)
-        dialog.show()
-        self._dialogs.append(dialog)
-        dialog.finished.connect(
-            lambda _, d=dialog: self._dialogs.remove(d)
-            if d in self._dialogs
-            else None
-        )
+
+        try:
+            abs_path = os.path.abspath(file_path)
+            self._modal_open = True
+            if hasattr(self, "_bridge") and hasattr(self._bridge, "set_modal_open"):
+                self._bridge.set_modal_open(True)
+            self.page().runJavaScript("if (window.notifyModalState) window.notifyModalState(true);")
+
+            dialog = AIDetectDialog(abs_path, self)
+
+            def on_dialog_closed():
+                self._modal_open = False
+                if hasattr(self, "_bridge") and hasattr(self._bridge, "set_modal_open"):
+                    self._bridge.set_modal_open(False)
+                self.page().runJavaScript("if (window.notifyModalState) window.notifyModalState(false);")
+                if dialog in self._dialogs:
+                    self._dialogs.remove(dialog)
+
+            dialog.finished.connect(on_dialog_closed)
+            dialog.show()
+            self._dialogs.append(dialog)
+        except Exception as e:
+            print(f"[QuickDrop ERROR] Failed to open AIDetectDialog for '{file_path}': {e}")
+            traceback.print_exc()
+            self._modal_open = False
+            if hasattr(self, "_bridge") and hasattr(self._bridge, "set_modal_open"):
+                self._bridge.set_modal_open(False)
+            self.page().runJavaScript("if (window.notifyModalState) window.notifyModalState(false);")
+            err_msg = f"Failed to open AI Detect: {str(e)}"
+            self.page().runJavaScript(
+                f"if (window.showToast) window.showToast({json.dumps(err_msg)}, 'error');"
+            )
 
     # ── Desktop Interactivity & Mouse Hover Tracking ───────────────
 

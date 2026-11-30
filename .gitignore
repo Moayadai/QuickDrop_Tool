@@ -38,3 +38,7 @@ Thumbs.db
 *.swp
 *.swo
 *~
+
+# Machine Learning & AI Models (Large weights strictly excluded)
+models/*.onnx
+*.onnx
