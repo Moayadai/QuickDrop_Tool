@@ -1642,6 +1642,258 @@
       color: #666666;
     }
 
+    /* ── Translate Modal (Frosted Glass Multilingual Hub) ── */
+    .translate-modal {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 430px;
+      max-height: 480px;
+      overflow-y: auto;
+      background: rgba(247, 247, 247, 0.96);
+      backdrop-filter: blur(24px) saturate(180%);
+      -webkit-backdrop-filter: blur(24px) saturate(180%);
+      border: 1px solid rgba(0, 0, 0, 0.12);
+      border-radius: 16px;
+      padding: 14px 16px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.22);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      z-index: 1000;
+      color: #222222;
+      display: none;
+      box-sizing: border-box;
+      user-select: text;
+      -webkit-font-smoothing: antialiased;
+    }
+    .translate-modal::-webkit-scrollbar {
+      width: 4px;
+    }
+    .translate-modal::-webkit-scrollbar-thumb {
+      background: rgba(0, 0, 0, 0.18);
+      border-radius: 4px;
+    }
+    .translate-modal.visible {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .translate-modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0;
+      margin: 0;
+    }
+    .translate-title-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .translate-header-icon {
+      color: #e63946;
+      display: inline-block;
+      vertical-align: middle;
+    }
+    .translate-modal-title {
+      font-size: 15.5px;
+      font-weight: 700;
+      color: #1a1a1a;
+      letter-spacing: -0.2px;
+    }
+    .translate-file-badge {
+      font-size: 10.5px;
+      font-weight: 600;
+      background: rgba(230, 57, 70, 0.1);
+      color: #e63946;
+      border: 1px solid rgba(230, 57, 70, 0.25);
+      border-radius: 6px;
+      padding: 2px 7px;
+      max-width: 140px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .translate-modal-close {
+      background: transparent;
+      border: none;
+      color: rgba(0, 0, 0, 0.35);
+      font-size: 14px;
+      font-weight: bold;
+      cursor: pointer;
+      border-radius: 50%;
+      width: 24px;
+      height: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.15s ease;
+    }
+    .translate-modal-close:hover {
+      background: rgba(0, 0, 0, 0.08);
+      color: #222222;
+    }
+    .translate-lang-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(0, 0, 0, 0.04);
+      padding: 5px 8px;
+      border-radius: 10px;
+      border: 1px solid rgba(0, 0, 0, 0.06);
+    }
+    .translate-lang-select {
+      flex: 1;
+      height: 28px;
+      border-radius: 7px;
+      border: 1px solid rgba(0, 0, 0, 0.12);
+      background: #ffffff;
+      color: #222222;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 0 6px;
+      outline: none;
+      cursor: pointer;
+    }
+    .translate-lang-select:focus {
+      border-color: #e63946;
+      box-shadow: 0 0 0 2px rgba(230, 57, 70, 0.15);
+    }
+    .translate-swap-btn {
+      background: rgba(255, 255, 255, 0.9);
+      border: 1px solid rgba(0, 0, 0, 0.12);
+      color: #444444;
+      font-size: 14px;
+      font-weight: bold;
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .translate-swap-btn:hover {
+      background: #ffffff;
+      color: #e63946;
+      border-color: rgba(230, 57, 70, 0.3);
+    }
+    .translate-box {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      background: #ffffff;
+      border: 1px solid rgba(0, 0, 0, 0.1);
+      border-radius: 10px;
+      padding: 8px 10px;
+      transition: border-color 0.15s ease;
+    }
+    .translate-box:focus-within {
+      border-color: rgba(230, 57, 70, 0.5);
+      box-shadow: 0 0 0 2px rgba(230, 57, 70, 0.1);
+    }
+    .translate-textarea {
+      width: 100%;
+      height: 72px;
+      min-height: 55px;
+      max-height: 120px;
+      resize: vertical;
+      border: none;
+      background: transparent;
+      outline: none;
+      font-family: inherit;
+      font-size: 12.5px;
+      line-height: 1.45;
+      color: #1a1a1a;
+      box-sizing: border-box;
+      padding: 0;
+    }
+    .translate-textarea::placeholder {
+      color: rgba(0, 0, 0, 0.38);
+    }
+    .translate-box-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-top: 3px;
+      border-top: 1px solid rgba(0, 0, 0, 0.05);
+    }
+    .translate-char-count {
+      font-size: 10.5px;
+      color: #888888;
+    }
+    .translate-text-action-btn {
+      background: transparent;
+      border: none;
+      color: #666666;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 2px 6px;
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: all 0.15s ease;
+    }
+    .translate-text-action-btn:hover {
+      background: rgba(0, 0, 0, 0.06);
+      color: #111111;
+    }
+    .translate-action-row {
+      display: flex;
+      gap: 8px;
+    }
+    .translate-submit-btn {
+      flex: 1;
+      height: 32px;
+      background: #e63946;
+      color: #ffffff;
+      border: none;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.15s ease, transform 0.1s ease;
+    }
+    .translate-submit-btn:hover:not(:disabled) {
+      background: #d62828;
+    }
+    .translate-submit-btn:active:not(:disabled) {
+      transform: scale(0.98);
+    }
+    .translate-submit-btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    .translate-error-msg {
+      background: rgba(214, 40, 40, 0.08);
+      border: 1px solid rgba(214, 40, 40, 0.22);
+      color: #c9182b;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 6px 10px;
+      border-radius: 7px;
+      line-height: 1.35;
+      text-align: center;
+    }
+    .translate-spinner {
+      width: 13px;
+      height: 13px;
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      border-top-color: #ffffff;
+      border-radius: 50%;
+      animation: translateSpin 0.75s linear infinite;
+    }
+    @keyframes translateSpin {
+      to { transform: rotate(360deg); }
+    }
+
     /* ── Mobile-Like Visual Video Studio (Simultaneous Trim & Crop) ── */
     .crop-modal {
       position: absolute;
@@ -2861,6 +3113,83 @@
         <div class="metadata-spinner"></div>
         <div class="metadata-loading-text" id="metadataLoadingText">Extracting Metadata...</div>
         <div class="metadata-loading-subtext" id="metadataLoadingSubtext">Probing media streams and embedded tags...</div>
+      </div>
+    </div>
+
+    <!-- Translate Modal (Frosted Glass Multilingual Hub) -->
+    <div id="translateModal" class="translate-modal">
+      <div class="translate-modal-header">
+        <div class="translate-title-row">
+          <svg class="translate-header-icon" viewBox="0 0 24 24" width="18" height="18">
+            <use href="#icon-translate" />
+          </svg>
+          <span class="translate-modal-title">Translate</span>
+          <span id="translateFileBadge" class="translate-file-badge" style="display: none;"></span>
+        </div>
+        <button type="button" id="translateCloseBtn" class="translate-modal-close" title="Close" onclick="closeTranslateModal()" onmousedown="event.stopPropagation()">✕</button>
+      </div>
+
+      <!-- Language Selector Row -->
+      <div class="translate-lang-bar">
+        <select id="translateSrcLang" class="translate-lang-select" onmousedown="event.stopPropagation()">
+          <option value="auto">Auto-Detect</option>
+          <option value="en">English</option>
+          <option value="ar">Arabic</option>
+          <option value="fr">French</option>
+          <option value="es">Spanish</option>
+          <option value="de">German</option>
+          <option value="tr">Turkish</option>
+          <option value="zh-CN">Chinese</option>
+          <option value="ru">Russian</option>
+        </select>
+
+        <button type="button" id="translateSwapBtn" class="translate-swap-btn" title="Swap languages" onclick="swapTranslateLanguages()" onmousedown="event.stopPropagation()">⇄</button>
+
+        <select id="translateTgtLang" class="translate-lang-select" onmousedown="event.stopPropagation()">
+          <option value="ar" selected>Arabic</option>
+          <option value="en">English</option>
+          <option value="fr">French</option>
+          <option value="es">Spanish</option>
+          <option value="de">German</option>
+          <option value="tr">Turkish</option>
+          <option value="zh-CN">Chinese</option>
+          <option value="ru">Russian</option>
+        </select>
+      </div>
+
+      <!-- Source Text Box -->
+      <div class="translate-box">
+        <textarea id="translateSourceText" class="translate-textarea" dir="auto" placeholder="Type, paste text, or drop a text file here..." oninput="updateTranslateCharCount()" onmousedown="event.stopPropagation()"></textarea>
+        <div class="translate-box-footer">
+          <span id="translateCharCount" class="translate-char-count">0 characters</span>
+          <button type="button" class="translate-text-action-btn" title="Clear text" onclick="clearTranslateSource()" onmousedown="event.stopPropagation()">Clear</button>
+        </div>
+      </div>
+
+      <!-- Submit Action Row -->
+      <div class="translate-action-row">
+        <button type="button" id="translateSubmitBtn" class="translate-submit-btn" onclick="executeTranslation()" onmousedown="event.stopPropagation()">
+          <span id="translateBtnText">Translate</span>
+          <span id="translateSpinner" class="translate-spinner" style="display: none;"></span>
+        </button>
+      </div>
+
+      <!-- Error Message Banner -->
+      <div id="translateErrorMsg" class="translate-error-msg" style="display: none;"></div>
+
+      <!-- Output Text Box -->
+      <div class="translate-box">
+        <textarea id="translateOutputText" class="translate-textarea" dir="auto" readonly placeholder="Translation will appear here..." onmousedown="event.stopPropagation()"></textarea>
+        <div class="translate-box-footer">
+          <span class="translate-char-count">Result</span>
+          <button type="button" id="translateCopyBtn" class="translate-text-action-btn" title="Copy to clipboard" onclick="copyTranslationResult()" onmousedown="event.stopPropagation()">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+            </svg>
+            <span id="translateCopyText">Copy</span>
+          </button>
+        </div>
       </div>
     </div>
 
@@ -4390,6 +4719,204 @@
       window.showMetadataError(msg);
       if (window.showToast) {
         window.showToast(msg, 'error');
+      }
+    };
+
+    // ── Translate Modal Handlers ──
+    window.currentTranslateFile = null;
+
+    window.openTranslateModal = function(initialText, fileName) {
+      window.notifyModalState(true);
+      const b = window.backend || (typeof backend !== 'undefined' ? backend : null);
+      if (b && typeof b.setModalOpen === 'function') {
+        b.setModalOpen(true);
+      }
+
+      const modal = document.getElementById('translateModal');
+      const srcTextEl = document.getElementById('translateSourceText');
+      const outTextEl = document.getElementById('translateOutputText');
+      const badgeEl = document.getElementById('translateFileBadge');
+      const errEl = document.getElementById('translateErrorMsg');
+
+      if (errEl) errEl.style.display = 'none';
+
+      if (typeof initialText === 'string' && initialText.length > 0) {
+        if (srcTextEl) srcTextEl.value = initialText;
+        if (outTextEl) outTextEl.value = '';
+      }
+
+      if (fileName && badgeEl) {
+        window.currentTranslateFile = fileName;
+        badgeEl.textContent = fileName;
+        badgeEl.title = fileName;
+        badgeEl.style.display = 'inline-block';
+      } else if (badgeEl && !initialText) {
+        window.currentTranslateFile = null;
+        badgeEl.style.display = 'none';
+      }
+
+      window.updateTranslateCharCount();
+
+      if (modal) {
+        modal.classList.add('visible');
+      }
+
+      setTimeout(() => {
+        if (srcTextEl) srcTextEl.focus();
+      }, 50);
+    };
+
+    window.closeTranslateModal = function() {
+      const modal = document.getElementById('translateModal');
+      if (modal) {
+        modal.classList.remove('visible');
+      }
+      window.notifyModalState(false);
+      const b = window.backend || (typeof backend !== 'undefined' ? backend : null);
+      if (b && typeof b.setModalOpen === 'function') {
+        b.setModalOpen(false);
+      }
+      const errEl = document.getElementById('translateErrorMsg');
+      if (errEl) errEl.style.display = 'none';
+    };
+
+    window.updateTranslateCharCount = function() {
+      const srcTextEl = document.getElementById('translateSourceText');
+      const countEl = document.getElementById('translateCharCount');
+      if (srcTextEl && countEl) {
+        const len = srcTextEl.value.length;
+        countEl.textContent = `${len} character${len === 1 ? '' : 's'}`;
+      }
+    };
+
+    window.clearTranslateSource = function() {
+      const srcTextEl = document.getElementById('translateSourceText');
+      const badgeEl = document.getElementById('translateFileBadge');
+      const errEl = document.getElementById('translateErrorMsg');
+      if (srcTextEl) srcTextEl.value = '';
+      if (badgeEl) {
+        badgeEl.style.display = 'none';
+        window.currentTranslateFile = null;
+      }
+      if (errEl) errEl.style.display = 'none';
+      window.updateTranslateCharCount();
+      if (srcTextEl) srcTextEl.focus();
+    };
+
+    window.swapTranslateLanguages = function() {
+      const srcSelect = document.getElementById('translateSrcLang');
+      const tgtSelect = document.getElementById('translateTgtLang');
+      const srcTextEl = document.getElementById('translateSourceText');
+      const outTextEl = document.getElementById('translateOutputText');
+
+      if (!srcSelect || !tgtSelect) return;
+
+      const oldSrc = srcSelect.value;
+      const oldTgt = tgtSelect.value;
+
+      if (oldSrc !== 'auto') {
+        srcSelect.value = oldTgt;
+        tgtSelect.value = oldSrc;
+      } else {
+        srcSelect.value = oldTgt;
+        tgtSelect.value = (oldTgt === 'en' ? 'ar' : 'en');
+      }
+
+      // Also swap textareas if output has text
+      if (srcTextEl && outTextEl && outTextEl.value.trim().length > 0) {
+        const tmp = srcTextEl.value;
+        srcTextEl.value = outTextEl.value;
+        outTextEl.value = tmp;
+        window.updateTranslateCharCount();
+      }
+    };
+
+    window.executeTranslation = function() {
+      const srcTextEl = document.getElementById('translateSourceText');
+      const srcSelect = document.getElementById('translateSrcLang');
+      const tgtSelect = document.getElementById('translateTgtLang');
+      const submitBtn = document.getElementById('translateSubmitBtn');
+      const btnText = document.getElementById('translateBtnText');
+      const spinner = document.getElementById('translateSpinner');
+      const errEl = document.getElementById('translateErrorMsg');
+
+      if (errEl) errEl.style.display = 'none';
+
+      const text = srcTextEl ? srcTextEl.value.trim() : '';
+      if (!text) {
+        if (errEl) {
+          errEl.textContent = 'Please enter text to translate.';
+          errEl.style.display = 'block';
+        }
+        return;
+      }
+
+      const srcLang = srcSelect ? srcSelect.value : 'auto';
+      const tgtLang = tgtSelect ? tgtSelect.value : 'ar';
+
+      if (submitBtn) submitBtn.disabled = true;
+      if (btnText) btnText.textContent = 'Translating...';
+      if (spinner) spinner.style.display = 'inline-block';
+
+      const b = window.backend || (typeof backend !== 'undefined' ? backend : null);
+      if (b && typeof b.translate_text === 'function') {
+        b.translate_text(text, srcLang, tgtLang);
+      } else {
+        const payload = JSON.stringify({ text, src: srcLang, tgt: tgtLang });
+        document.title = 'quickdrop:action:TRANSLATE_EXEC:' + encodeURIComponent(payload) + ':' + Date.now();
+      }
+    };
+
+    window.handleTranslateResponse = function(resp) {
+      const submitBtn = document.getElementById('translateSubmitBtn');
+      const btnText = document.getElementById('translateBtnText');
+      const spinner = document.getElementById('translateSpinner');
+      const outTextEl = document.getElementById('translateOutputText');
+      const errEl = document.getElementById('translateErrorMsg');
+
+      if (submitBtn) submitBtn.disabled = false;
+      if (btnText) btnText.textContent = 'Translate';
+      if (spinner) spinner.style.display = 'none';
+
+      if (typeof resp === 'string') {
+        try { resp = JSON.parse(resp); } catch (e) {}
+      }
+
+      if (resp && resp.status === 'success') {
+        if (outTextEl) {
+          outTextEl.value = resp.translated || '';
+        }
+        if (errEl) errEl.style.display = 'none';
+      } else {
+        const errMsg = (resp && resp.message) ? resp.message : 'Translation failed. Please check your internet connection and try again.';
+        if (errEl) {
+          errEl.textContent = errMsg;
+          errEl.style.display = 'block';
+        }
+      }
+    };
+
+    window.copyTranslationResult = function() {
+      const outTextEl = document.getElementById('translateOutputText');
+      const copyTextEl = document.getElementById('translateCopyText');
+      if (!outTextEl || !outTextEl.value) return;
+
+      const text = outTextEl.value;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text);
+      } else {
+        outTextEl.select();
+        document.execCommand('copy');
+      }
+
+      if (copyTextEl) {
+        copyTextEl.textContent = 'Copied!';
+        setTimeout(() => {
+          copyTextEl.textContent = 'Copy';
+        }, 1500);
+      }
+      if (window.showToast) {
+        window.showToast('Copied translation to clipboard', 'success');
       }
     };
 
@@ -6125,6 +6652,13 @@
         return;
       }
 
+      if (act === 'TRANSLATE') {
+        if (window.openTranslateModal) {
+          window.openTranslateModal();
+        }
+        return;
+      }
+
       const b = window.backend || (typeof backend !== 'undefined' ? backend : null);
       if (b && typeof b.open_file_dialog === 'function') {
         b.open_file_dialog(act);
@@ -6154,6 +6688,7 @@
         e.target.closest('#watermarkModal') ||
         e.target.closest('#redactModal') ||
         e.target.closest('#metadataModal') ||
+        e.target.closest('#translateModal') ||
         e.target.closest('#addBgModal') ||
         e.target.closest('#editModal') ||
         e.target.closest('#editContainer') ||
@@ -6163,6 +6698,7 @@
         e.target.closest('.watermark-modal') ||
         e.target.closest('.redact-modal') ||
         e.target.closest('.metadata-modal') ||
+        e.target.closest('.translate-modal') ||
         e.target.closest('.add-bg-modal') ||
         e.target.closest('.edit-modal') ||
         e.target.closest('.pdf-modal')
@@ -6172,6 +6708,9 @@
       const isInteractive = e.target.closest('button') ||
                             e.target.closest('input') ||
                             e.target.closest('select') ||
+                            e.target.closest('textarea') ||
+                            e.target.closest('#translateModal') ||
+                            e.target.closest('.translate-modal') ||
                             e.target.closest('.action-btn') ||
                             e.target.closest('.petal-group') ||
                             e.target.closest('.petal-slice') ||

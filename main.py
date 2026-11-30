@@ -30,6 +30,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+import urllib.request
 import uuid
 import zipfile
 
@@ -592,6 +593,73 @@ class DocExportWorker(QThread):
             self.finished_all.emit(saved_files)
         except Exception as e:
             self.failed.emit(f"File Copy Error: {e}")
+
+
+class TranslateWorker(QThread):
+    """
+    Asynchronous worker thread for translating text using deep_translator (if installed)
+    with a robust fallback to Google Translate's free endpoint via urllib.request.
+    Never blocks the UI thread and handles offline/DNS errors safely.
+    """
+
+    translation_finished = pyqtSignal(str, str, str)  # translated_text, src_lang, tgt_lang
+    translation_failed = pyqtSignal(str)              # error_message
+
+    def __init__(self, text: str, src_lang: str = "auto", tgt_lang: str = "ar", parent=None) -> None:
+        super().__init__(parent)
+        self.text = text
+        self.src_lang = src_lang.strip() if src_lang else "auto"
+        self.tgt_lang = tgt_lang.strip() if tgt_lang else "ar"
+
+    def run(self) -> None:
+        if not self.text or not self.text.strip():
+            self.translation_finished.emit("", self.src_lang, self.tgt_lang)
+            return
+
+        error_fallback_msg = "Translation failed. Please check your internet connection and try again."
+
+        try:
+            # 1. Try deep_translator if installed
+            try:
+                from deep_translator import GoogleTranslator
+                translated = GoogleTranslator(source=self.src_lang, target=self.tgt_lang).translate(self.text)
+                if translated:
+                    self.translation_finished.emit(translated, self.src_lang, self.tgt_lang)
+                    return
+            except Exception as dt_err:
+                print(f"[QuickDrop] deep_translator fallback to direct endpoint: {dt_err}")
+
+            # 2. Standard-library urllib fallback to Google Translate free endpoint
+            url = "https://translate.googleapis.com/translate_a/single"
+            encoded_data = urllib.parse.urlencode({
+                "client": "gtx",
+                "sl": self.src_lang,
+                "tl": self.tgt_lang,
+                "dt": "t",
+                "q": self.text,
+            }).encode("utf-8")
+
+            headers = {
+                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+                "Content-Type": "application/x-www-form-urlencoded;charset=utf-8",
+            }
+            req = urllib.request.Request(url, data=encoded_data, headers=headers)
+
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                raw_bytes = resp.read()
+                raw_text = raw_bytes.decode("utf-8", errors="replace")
+                data = json.loads(raw_text)
+
+            if data and isinstance(data, list) and data[0]:
+                pieces = [item[0] for item in data[0] if item and isinstance(item, list) and item[0]]
+                translated = "".join(pieces)
+                self.translation_finished.emit(translated, self.src_lang, self.tgt_lang)
+            else:
+                self.translation_failed.emit(error_fallback_msg)
+
+        except Exception as e:
+            print(f"[QuickDrop ERROR] TranslateWorker error: {e}")
+            self.translation_failed.emit(error_fallback_msg)
 
 
 
@@ -4695,6 +4763,66 @@ def get_unique_output_path(input_path: str, target_ext: str) -> str:
         counter += 1
         candidate = os.path.join(dir_name, f"{base_name}_{counter}{target_ext}")
     return candidate
+
+
+TRANSLATE_SUPPORTED_EXTS = {".txt", ".md", ".srt", ".csv", ".json"}
+TRANSLATE_MAX_BYTES = 200 * 1024  # 200 KB
+
+
+def validate_translate_input(path: str) -> tuple[bool, str]:
+    """
+    Bulletproof validation for Translate tool file drops.
+    Checks items in exact required order:
+      1. Folder / Directory dropped -> "Unsupported file type. Translate supports text files (.txt, .md, .srt) or direct text input."
+      2. Missing / inaccessible file -> "File not found or cannot be accessed."
+      3. Empty 0-byte file -> "Cannot translate an empty file (0 bytes)."
+      4. File size > 200 KB -> "File is too large. Maximum supported size for translation is 200 KB."
+      5. Extension check (.txt, .md, .srt, .csv, .json) -> "Unsupported file type. Translate supports text files (.txt, .md, .srt) or direct text input."
+
+    Returns:
+      (is_valid: bool, error_message: str)
+    """
+    if not path or not isinstance(path, str):
+        return False, "File not found or cannot be accessed."
+
+    clean_path = path.strip()
+    if clean_path.startswith("file://") or clean_path.startswith("file:"):
+        try:
+            local = QUrl(clean_path).toLocalFile()
+            if local:
+                clean_path = local
+        except Exception:
+            pass
+    clean_path = clean_path.split("?")[0].split("#")[0]
+
+    try:
+        # 1. Folder / Directory
+        if os.path.isdir(clean_path):
+            return False, "Unsupported file type. Translate supports text files (.txt, .md, .srt) or direct text input."
+
+        # 2. Missing file
+        if not os.path.isfile(clean_path):
+            return False, "File not found or cannot be accessed."
+
+        # 3. 0-byte file & size limit
+        try:
+            size = os.path.getsize(clean_path)
+            if size == 0:
+                return False, "Cannot translate an empty file (0 bytes)."
+            if size > TRANSLATE_MAX_BYTES:
+                return False, "File is too large. Maximum supported size for translation is 200 KB."
+        except OSError:
+            return False, "File not found or cannot be accessed."
+
+        # 4. Extension check
+        ext = os.path.splitext(clean_path.lower())[1]
+        if ext not in TRANSLATE_SUPPORTED_EXTS:
+            return False, "Unsupported file type. Translate supports text files (.txt, .md, .srt) or direct text input."
+
+        return True, ""
+    except Exception as e:
+        print(f"[QuickDrop ERROR] validate_translate_input error for '{path}': {e}")
+        return False, f"File access error: {str(e)}"
 
 
 class RedactCanvasWidget(QWidget):
@@ -9646,6 +9774,7 @@ class QuickDropBridge(QObject):
         self._active_metadata_processes: dict[str, QProcess] = {}
         self._active_pdf_processes: dict[str, QProcess] = {}
         self._active_docx_processes: dict[str, QProcess] = {}
+        self._translate_workers: list[TranslateWorker] = []
         import atexit
         atexit.register(self.cleanup_preview_proxy)
         atexit.register(self.cleanup_pdf_processes)
@@ -9731,6 +9860,13 @@ class QuickDropBridge(QObject):
         self.cleanup_pdf_processes()
         self.cleanup_docx_processes()
         self.cleanup_preview_proxy()
+        for worker in list(self._translate_workers):
+            try:
+                worker.terminate()
+                worker.wait(500)
+            except Exception:
+                pass
+        self._translate_workers.clear()
         if hasattr(self.window, "keep_awake_manager"):
             self.window.keep_awake_manager.stop()
         if hasattr(self.window, "_stop_hotkey_listener"):
@@ -9738,6 +9874,55 @@ class QuickDropBridge(QObject):
         if hasattr(self.window, "_tray_icon") and self.window._tray_icon:
             self.window._tray_icon.hide()
         QApplication.quit()
+
+    @QtCore.pyqtSlot(str, str, str)
+    @QtCore.pyqtSlot(str, str)
+    @QtCore.pyqtSlot(str)
+    def translate_text(self, text: str, src_lang: str = "auto", tgt_lang: str = "ar") -> None:
+        """Translate text asynchronously without blocking the UI thread."""
+        try:
+            worker = TranslateWorker(text, src_lang, tgt_lang, self.window)
+
+            def on_success(res: str, s: str, t: str) -> None:
+                payload = json.dumps({"status": "success", "translated": res, "src": s, "tgt": t}, ensure_ascii=False)
+                if self.window:
+                    self.window.page().runJavaScript(
+                        f"if (window.handleTranslateResponse) window.handleTranslateResponse({payload});"
+                    )
+
+            def on_failure(err_msg: str) -> None:
+                payload = json.dumps({"status": "error", "message": err_msg}, ensure_ascii=False)
+                if self.window:
+                    self.window.page().runJavaScript(
+                        f"if (window.handleTranslateResponse) window.handleTranslateResponse({payload});"
+                    )
+
+            worker.translation_finished.connect(on_success)
+            worker.translation_failed.connect(on_failure)
+            self._translate_workers.append(worker)
+            worker.finished.connect(
+                lambda w=worker: self._translate_workers.remove(w)
+                if w in self._translate_workers
+                else None
+            )
+            worker.start()
+        except Exception as e:
+            print(f"[QuickDrop ERROR] translate_text exception: {e}")
+            traceback.print_exc()
+            err_payload = json.dumps(
+                {"status": "error", "message": "Translation failed. Please check your internet connection and try again."},
+                ensure_ascii=False,
+            )
+            if self.window:
+                self.window.page().runJavaScript(
+                    f"if (window.handleTranslateResponse) window.handleTranslateResponse({err_payload});"
+                )
+
+    @QtCore.pyqtSlot()
+    def open_translate_modal(self) -> None:
+        """Opens the Translate modal directly on the web interface."""
+        if self.window:
+            self.window.page().runJavaScript("if (window.openTranslateModal) window.openTranslateModal();")
 
     @QtCore.pyqtSlot(str, int, result=str)
     @QtCore.pyqtSlot(str, result=str)
@@ -12175,6 +12360,9 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
             )
         elif act_upper == "OCR":
             self._start_ocr(file_paths)
+        elif act_upper == "TRANSLATE":
+            for path in file_paths:
+                self._handle_translate_drop(path)
         elif act_upper == "DOCX":
             for path in file_paths:
                 self._handle_wheel_conversion(path, "DOCX")
@@ -12371,6 +12559,9 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
             return
         if act_upper == "RECORD":
             self._open_record()
+            return
+        if act_upper == "TRANSLATE":
+            self._open_translate()
             return
 
         if act_upper == "COMPRESS":
@@ -13678,6 +13869,8 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
             self._open_timer()
         elif act == "RECORD":
             self._open_record()
+        elif act == "TRANSLATE":
+            self._open_translate()
         elif act in ("FLOAT", "PIN") or act.startswith("FLOAT"):
             self.toggle_float_on_top(target_state)
         elif act in ("KEEP AWAKE", "KEEP_AWAKE", "KEEPAWAKE", "AWAKE"):
@@ -13839,6 +14032,33 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
             if d in self._dialogs
             else None
         )
+
+    def _open_translate(self) -> None:
+        """Open the Translate modal directly on the web interface."""
+        self.page().runJavaScript("if (window.openTranslateModal) window.openTranslateModal();")
+
+    def _handle_translate_drop(self, file_path: str) -> None:
+        """Validate dropped file and load content into Translate modal."""
+        is_valid, err_msg = validate_translate_input(file_path)
+        if not is_valid:
+            print(f"[QuickDrop] Translate drop rejected: {err_msg} ({file_path})")
+            self.page().runJavaScript(f"if (window.showToast) window.showToast({json.dumps(err_msg)}, 'error');")
+            return
+
+        try:
+            abs_path = os.path.abspath(file_path)
+            with open(abs_path, "r", encoding="utf-8", errors="replace") as f:
+                content = f.read()
+
+            fname = os.path.basename(abs_path)
+            self.page().runJavaScript(
+                f"if (window.openTranslateModal) window.openTranslateModal({json.dumps(content)}, {json.dumps(fname)});"
+            )
+        except Exception as e:
+            print(f"[QuickDrop ERROR] Failed to read text file for translation ({file_path}): {e}")
+            traceback.print_exc()
+            err_msg = f"Failed to read file: {e}"
+            self.page().runJavaScript(f"if (window.showToast) window.showToast({json.dumps(err_msg)}, 'error');")
 
     def _open_share(self, file_path: str) -> None:
         """Open the AirDrop / Local Share dialog with live HTTP server and QR Code."""
