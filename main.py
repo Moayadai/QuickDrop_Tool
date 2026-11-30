@@ -73,7 +73,24 @@ import pillow_heif
 
 pillow_heif.register_heif_opener()
 import pillow_avif
-from rembg import remove
+
+# Ensure rembg has a writable cache path to avoid Read-only file system crashes
+_default_u2net = os.path.expanduser("~/.u2net")
+try:
+    os.makedirs(_default_u2net, exist_ok=True)
+except Exception:
+    _default_u2net = "/tmp/.u2net"
+    try:
+        os.makedirs(_default_u2net, exist_ok=True)
+    except Exception:
+        pass
+os.environ.setdefault("U2NET_HOME", _default_u2net)
+
+try:
+    from rembg import remove
+except Exception as _rembg_err:
+    print(f"[QuickDrop WARNING] Failed to import rembg: {_rembg_err}")
+    remove = None
 
 from PyQt6.QtCore import (
     QEvent,
@@ -175,31 +192,61 @@ class ConversionWorker(QThread):
                     continue
 
                 try:
-                    # 1. Open the source image
-                    img = Image.open(abs_path)
+                    # 1. Open the source image cleanly with Pillow
+                    try:
+                        with Image.open(abs_path) as img:
+                            img.load()
+                            img_loaded = img.copy()
+                    except Exception as load_err:
+                        print(f"[QuickDrop ERROR] Add BG failed to load image '{abs_path}': {load_err}")
+                        traceback.print_exc()
+                        self.conversion_failed.emit(file_path, f"Failed to load image: {load_err}")
+                        continue
 
-                    # 2. Run real rembg background removal
-                    output_img = remove(img)
+                    # 2. Check engine availability
+                    if remove is None:
+                        err_msg = "Background removal engine (rembg) is not available."
+                        print(f"[QuickDrop ERROR] {err_msg}")
+                        self.conversion_failed.emit(file_path, err_msg)
+                        continue
 
-                    # 3. Determine output path in the same directory with _nobg.png
-                    dir_name = os.path.dirname(abs_path)
-                    base_name = os.path.splitext(os.path.basename(abs_path))[0]
-                    output_path = os.path.join(dir_name, f"{base_name}_nobg.png")
+                    # 3. Run background removal / compositing
+                    try:
+                        output_img = remove(img_loaded)
+                    except Exception as bg_err:
+                        print(f"[QuickDrop ERROR] Add BG processing failed for '{abs_path}': {bg_err}")
+                        traceback.print_exc()
+                        self.conversion_failed.emit(file_path, f"Background processing failed: {bg_err}")
+                        continue
 
-                    # 4. Save output image to disk as PNG
-                    if isinstance(output_img, bytes):
-                        with open(output_path, "wb") as f:
-                            f.write(output_img)
-                    else:
-                        output_img.save(output_path, "PNG")
+                    # 4. Determine unique output path (e.g., image_bg_1.png) - NEVER overwrite
+                    output_path = get_unique_add_bg_output_path(abs_path)
 
-                    # Verify the file exists on disk
-                    if os.path.isfile(output_path):
-                        success_count += 1
-                        self.file_converted.emit(file_path, output_path)
-                    else:
-                        self.conversion_failed.emit(file_path, f"Failed to save file: {output_path}")
+                    # 5. Save output image cleanly as PNG
+                    try:
+                        if isinstance(output_img, bytes):
+                            with open(output_path, "wb") as f:
+                                f.write(output_img)
+                        elif isinstance(output_img, Image.Image):
+                            output_img.save(output_path, "PNG")
+                        else:
+                            raise RuntimeError(f"Unexpected output type from background engine: {type(output_img)}")
+
+                        # Verify the file was written to disk and has content
+                        if os.path.isfile(output_path) and os.path.getsize(output_path) > 0:
+                            success_count += 1
+                            self.file_converted.emit(file_path, output_path)
+                        else:
+                            raise RuntimeError(f"Saved file is missing or empty: {output_path}")
+                    except Exception as save_err:
+                        print(f"[QuickDrop ERROR] Add BG failed to save output to '{output_path}': {save_err}")
+                        traceback.print_exc()
+                        self.conversion_failed.emit(file_path, f"Failed to save output file: {save_err}")
+                        continue
+
                 except Exception as e:
+                    print(f"[QuickDrop ERROR] Add BG unexpected error for '{file_path}': {e}")
+                    traceback.print_exc()
                     self.conversion_failed.emit(file_path, str(e))
 
             self.finished_all.emit(success_count, len(self.file_paths))
@@ -4362,6 +4409,47 @@ def detect_annotate_type(path: str) -> str:
     if ext in ANNOTATE_IMAGE_EXTS:
         return "image"
     return "unsupported"
+
+
+ADD_BG_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+
+
+def detect_add_bg_type(path: str) -> str:
+    """Returns 'image' or 'unsupported' based on file extension."""
+    if not path:
+        return "unsupported"
+    clean = path.split("?")[0].split("#")[0]
+    _, ext = os.path.splitext(clean.lower())
+    if ext in ADD_BG_IMAGE_EXTS:
+        return "image"
+    return "unsupported"
+
+
+def verify_image_readable(path: str) -> tuple[bool, str]:
+    """Verifies that the file exists and is a valid, readable, uncorrupted image."""
+    try:
+        if not os.path.isfile(path):
+            return False, f"File not found: {path}"
+        with Image.open(path) as img:
+            img.verify()
+        return True, ""
+    except Exception as e:
+        return False, str(e)
+
+
+def get_unique_add_bg_output_path(input_path: str) -> str:
+    """
+    Generates a unique, non-conflicting output filename like image_bg_1.png.
+    NEVER overwrites existing files.
+    """
+    dir_name = os.path.dirname(os.path.abspath(input_path))
+    base_name = os.path.splitext(os.path.basename(input_path))[0]
+    counter = 1
+    candidate = os.path.join(dir_name, f"{base_name}_bg_{counter}.png")
+    while os.path.exists(candidate):
+        counter += 1
+        candidate = os.path.join(dir_name, f"{base_name}_bg_{counter}.png")
+    return candidate
 
 
 class RedactCanvasWidget(QWidget):
@@ -11226,7 +11314,7 @@ class QuickDropBridge(QObject):
         act_upper = action_name.strip().upper()
         if act_upper in ("KEEP AWAKE", "KEEP_AWAKE", "KEEPAWAKE", "AWAKE"):
             self.window.toggle_keep_awake()
-        elif act_upper in ("WATERMARK", "REDACT", "EDIT", "ANNOTATE", "AIRDROP", "SHARE", "AI DETECT", "AI_DETECT", "AIDETECT"):
+        elif act_upper in ("WATERMARK", "REDACT", "EDIT", "ANNOTATE", "ADD BG", "ADD_BG", "AIRDROP", "SHARE", "AI DETECT", "AI_DETECT", "AIDETECT"):
             self.window.open_file_dialog(act_upper)
         else:
             self.window._handle_action_click(action_name)
@@ -11259,6 +11347,22 @@ class QuickDropBridge(QObject):
             self.window.process_dropped_files("ANNOTATE", [abs_p])
         except Exception as e:
             print(f"[QuickDrop ERROR] open_annotate_dialog: {e}")
+            traceback.print_exc()
+
+    @QtCore.pyqtSlot(str)
+    def open_add_bg(self, file_path: str) -> None:
+        """Slot to process Add BG safely for a given image file path."""
+        try:
+            if not file_path:
+                return
+            if file_path.startswith("file://") or file_path.startswith("file:"):
+                local_p = QUrl(file_path).toLocalFile()
+                if local_p:
+                    file_path = local_p
+            abs_p = os.path.abspath(file_path)
+            self.window.process_dropped_files("ADD BG", [abs_p])
+        except Exception as e:
+            print(f"[QuickDrop ERROR] open_add_bg: {e}")
             traceback.print_exc()
 
 
@@ -11691,10 +11795,33 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
                 self._open_ai_detect(path)
         elif act_upper in ("KEEP AWAKE", "KEEP_AWAKE", "KEEPAWAKE", "AWAKE"):
             self.toggle_keep_awake()
-        elif (
-            act_upper == "ADD BG"
-            or act_upper in ConversionWorker.FORMAT_MAP
-        ):
+        elif act_upper in ("ADD BG", "ADD_BG"):
+            valid_paths = []
+            for path in file_paths:
+                a_type = detect_add_bg_type(path)
+                if a_type == "unsupported":
+                    err_msg = "Unsupported file type. Add BG only supports image files."
+                    print(f"[QuickDrop] {err_msg} ({path})")
+                    self.page().runJavaScript(
+                        f"if (window.showToast) window.showToast({json.dumps(err_msg)}, 'error');"
+                    )
+                    continue
+
+                abs_path = os.path.abspath(path)
+                readable, read_err = verify_image_readable(abs_path)
+                if not readable:
+                    err_msg = f"Cannot read image '{os.path.basename(path)}': file is corrupted or unreadable."
+                    print(f"[QuickDrop ERROR] Corrupted image ({abs_path}): {read_err}")
+                    self.page().runJavaScript(
+                        f"if (window.showToast) window.showToast({json.dumps(err_msg)}, 'error');"
+                    )
+                    continue
+
+                valid_paths.append(abs_path)
+
+            if valid_paths:
+                self._start_conversion(valid_paths, "ADD BG")
+        elif act_upper in ConversionWorker.FORMAT_MAP:
             self._start_conversion(file_paths, act_upper)
 
     def open_file_dialog(self, action_name: str) -> None:
@@ -11750,6 +11877,10 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
                 "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tiff *.tif);;"
                 "Videos (*.mp4 *.mkv *.mov *.webm *.avi);;"
                 "All Files (*.*);;All Files (*)"
+            )
+        elif act_upper in ("ADD BG", "ADD_BG"):
+            file_filter = (
+                "Images (*.png *.jpg *.jpeg *.webp *.bmp);;All Files (*.*);;All Files (*)"
             )
         elif act_upper == "ANNOTATE":
             file_filter = (
@@ -11824,12 +11955,20 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
             subtitle=subtitle,
             parent=self,
         )
+        self._modal_open = True
+        self._bridge.set_modal_open(True)
+        self.page().runJavaScript("if (window.notifyModalState) window.notifyModalState(true);")
+
+        def on_dialog_closed():
+            self._modal_open = False
+            self._bridge.set_modal_open(False)
+            self.page().runJavaScript("if (window.notifyModalState) window.notifyModalState(false);")
+
+        loading_dialog.finished.connect(on_dialog_closed)
         loading_dialog.show()
 
         worker = ConversionWorker(file_paths, target_format, self)
-        worker.file_converted.connect(
-            lambda src, dst: print(f"[QuickDrop] Processed '{src}' -> '{dst}'")
-        )
+        worker.file_converted.connect(self._on_conversion_file_success)
         # Close: Connect the worker's finished/failure signal to close LoadingDialog automatically
         worker.conversion_failed.connect(
             lambda src, err: self._on_conversion_failed(src, err, loading_dialog)
@@ -11839,6 +11978,13 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
         )
         self._workers.append(worker)
         worker.start()
+
+    def _on_conversion_file_success(self, src: str, dst: str) -> None:
+        print(f"[QuickDrop] Processed '{src}' -> '{dst}'")
+        msg = f"Saved: {os.path.basename(dst)}"
+        self.page().runJavaScript(
+            f"if (window.showToast) window.showToast({json.dumps(msg)}, 'success');"
+        )
 
     def _on_conversion_finished(
         self,
@@ -11850,9 +11996,12 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
             dialog.close()
         self._cleanup_worker(worker)
         self._is_processing = False
+        self._modal_open = False
+        self._bridge.set_modal_open(False)
         self.page().runJavaScript(
             """
             (function() {
+                if (window.notifyModalState) window.notifyModalState(false);
                 window.isProcessing = false;
                 const cat = document.getElementById('tooltip-category');
                 const txt = document.getElementById('tooltip-text');
@@ -11874,19 +12023,24 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
         if dialog is not None:
             dialog.close()
         self._is_processing = False
+        self._modal_open = False
+        self._bridge.set_modal_open(False)
         print(f"[QuickDrop ERROR] Failed to process '{src}': {err}")
+        err_msg = f"Failed to process '{os.path.basename(src)}': {err}"
         self.page().runJavaScript(
-            """
-            (function() {
+            f"""
+            (function() {{
+                if (window.notifyModalState) window.notifyModalState(false);
                 window.isProcessing = false;
                 const cat = document.getElementById('tooltip-category');
                 const txt = document.getElementById('tooltip-text');
                 if (cat) cat.textContent = 'Error';
                 if (txt) txt.textContent = 'Failed';
-                setTimeout(() => {
+                if (window.showToast) window.showToast({json.dumps(err_msg)}, 'error');
+                setTimeout(() => {{
                     if (window.clearHover && !window.isProcessing) window.clearHover();
-                }, 1500);
-            })();
+                }}, 1500);
+            }})();
             """
         )
 
@@ -12280,7 +12434,7 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
             self.toggle_float_on_top(target_state)
         elif act in ("KEEP AWAKE", "KEEP_AWAKE", "KEEPAWAKE", "AWAKE"):
             self.toggle_keep_awake()
-        elif act in ("WATERMARK", "REDACT", "EDIT", "ANNOTATE", "AIRDROP", "SHARE", "AI DETECT", "AI_DETECT"):
+        elif act in ("WATERMARK", "REDACT", "EDIT", "ANNOTATE", "ADD BG", "ADD_BG", "AIRDROP", "SHARE", "AI DETECT", "AI_DETECT"):
             self.open_file_dialog(act)
         else:
             self.open_file_dialog(action_name)
