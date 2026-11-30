@@ -157,7 +157,6 @@ class ConversionWorker(QThread):
     finished_all = pyqtSignal(int, int)
 
     FORMAT_MAP = {
-        "PDF": {"format": "PDF", "ext": "pdf"},
         "JPG": {"format": "JPEG", "ext": "jpg"},
         "JPEG": {"format": "JPEG", "ext": "jpg"},
         "PNG": {"format": "PNG", "ext": "png"},
@@ -272,8 +271,8 @@ class ConversionWorker(QThread):
             try:
                 # Open the source image
                 with Image.open(file_path) as img:
-                    # If target format is JPG, BMP, or PDF, convert to RGB to avoid alpha-channel crash errors
-                    if self.target_format in ("JPG", "JPEG", "BMP", "PDF"):
+                    # If target format is JPG or BMP, convert to RGB to avoid alpha-channel crash errors
+                    if self.target_format in ("JPG", "JPEG", "BMP"):
                         img = img.convert("RGB")
 
                     # Determine new output path (same directory, new extension)
@@ -4479,6 +4478,92 @@ def get_unique_edit_output_path(input_path: str) -> str:
     while os.path.exists(candidate):
         counter += 1
         candidate = os.path.join(dir_name, f"{base_name}_edited_{counter}{target_ext}")
+    return candidate
+
+
+PDF_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif"}
+PDF_DOCUMENT_EXTS = {
+    ".docx", ".doc", ".odt", ".rtf",
+    ".xlsx", ".xls", ".ods", ".csv",
+    ".pptx", ".ppt", ".odp",
+    ".txt", ".md", ".html"
+}
+
+
+def validate_pdf_input(path: str) -> tuple[bool, str, str]:
+    """
+    Bulletproof input validation for PDF Converter.
+    Checks items in exact required order:
+      1. Folder / Directory dropped -> "Folders are not supported. Please drop a single image or document file."
+      2. Missing file / broken path -> "File not found or cannot be accessed."
+      3. Empty 0-byte file -> "Cannot convert an empty file (0 bytes)."
+      4. Already a PDF -> "This file is already a PDF."
+      5. Supported extensions ONLY -> ('image' or 'document')
+      6. Any other extension -> "Unsupported file type. PDF Converter supports images, Office documents (Word, Excel, PowerPoint), and text files."
+
+    Returns:
+      (is_valid: bool, error_message: str, category: 'image' | 'document' | '')
+    """
+    if not path or not isinstance(path, str):
+        return False, "File not found or cannot be accessed.", ""
+
+    clean_path = path.strip()
+    if clean_path.startswith("file://") or clean_path.startswith("file:"):
+        try:
+            local = QUrl(clean_path).toLocalFile()
+            if local:
+                clean_path = local
+        except Exception:
+            pass
+
+    clean_path = clean_path.split("?")[0].split("#")[0]
+
+    try:
+        # 1. Folder / Directory dropped (os.path.isdir)
+        if os.path.isdir(clean_path):
+            return False, "Folders are not supported. Please drop a single image or document file.", ""
+
+        # 2. Missing file / broken path (not os.path.isfile)
+        if not os.path.isfile(clean_path):
+            return False, "File not found or cannot be accessed.", ""
+
+        # 3. Empty 0-byte file (os.path.getsize == 0)
+        try:
+            if os.path.getsize(clean_path) == 0:
+                return False, "Cannot convert an empty file (0 bytes).", ""
+        except OSError:
+            return False, "File not found or cannot be accessed.", ""
+
+        # 4. Already a PDF (.pdf)
+        clean_ext = os.path.splitext(clean_path.lower())[1]
+        if clean_ext == ".pdf":
+            return False, "This file is already a PDF.", ""
+
+        # 5. Supported extensions ONLY
+        if clean_ext in PDF_IMAGE_EXTS:
+            return True, "", "image"
+        elif clean_ext in PDF_DOCUMENT_EXTS:
+            return True, "", "document"
+        else:
+            return False, "Unsupported file type. PDF Converter supports images, Office documents (Word, Excel, PowerPoint), and text files.", ""
+
+    except Exception as e:
+        print(f"[QuickDrop ERROR] validate_pdf_input exception for '{path}': {e}")
+        return False, f"File access error: {str(e)}", ""
+
+
+def get_unique_pdf_output_path(input_path: str) -> str:
+    """
+    Generates a unique, non-conflicting output filename like photo_1.pdf or report_1.pdf.
+    NEVER overwrites existing files.
+    """
+    dir_name = os.path.dirname(os.path.abspath(input_path))
+    base_name = os.path.splitext(os.path.basename(input_path))[0]
+    counter = 1
+    candidate = os.path.join(dir_name, f"{base_name}_{counter}.pdf")
+    while os.path.exists(candidate):
+        counter += 1
+        candidate = os.path.join(dir_name, f"{base_name}_{counter}.pdf")
     return candidate
 
 
@@ -9429,8 +9514,10 @@ class QuickDropBridge(QObject):
         self._redact_preview_thumbs: dict[str, str] = {}
         self._active_redact_thumb_processes: dict[str, QProcess] = {}
         self._active_metadata_processes: dict[str, QProcess] = {}
+        self._active_pdf_processes: dict[str, QProcess] = {}
         import atexit
         atexit.register(self.cleanup_preview_proxy)
+        atexit.register(self.cleanup_pdf_processes)
         atexit.register(self.cleanup_watermark_processes)
         atexit.register(self.cleanup_watermark_preview)
         atexit.register(self.cleanup_redact_processes)
@@ -9509,6 +9596,7 @@ class QuickDropBridge(QObject):
     @QtCore.pyqtSlot()
     def close_app(self) -> None:
         print("DEBUG: close_app called")
+        self.cleanup_pdf_processes()
         self.cleanup_preview_proxy()
         if hasattr(self.window, "keep_awake_manager"):
             self.window.keep_awake_manager.stop()
@@ -9928,6 +10016,15 @@ class QuickDropBridge(QObject):
                     except OSError:
                         pass
             self._preview_proxies.clear()
+
+    def cleanup_pdf_processes(self) -> None:
+        """Kills active PDF conversion QProcesses upon application exit."""
+        for path, proc in list(self._active_pdf_processes.items()):
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        self._active_pdf_processes.clear()
 
     def cleanup_watermark_processes(self) -> None:
         """Kills active watermark QProcesses upon application exit."""
@@ -11590,6 +11687,22 @@ class QuickDropBridge(QObject):
             print(f"[QuickDrop ERROR] open_edit_dialog: {e}")
             traceback.print_exc()
 
+    @QtCore.pyqtSlot(str)
+    def open_pdf_dialog(self, file_path: str) -> None:
+        """Slot to convert a given image or document to PDF safely."""
+        try:
+            if not file_path:
+                return
+            if file_path.startswith("file://") or file_path.startswith("file:"):
+                local_p = QUrl(file_path).toLocalFile()
+                if local_p:
+                    file_path = local_p
+            abs_p = os.path.abspath(file_path)
+            self.window.process_dropped_files("PDF", [abs_p])
+        except Exception as e:
+            print(f"[QuickDrop ERROR] open_pdf_dialog: {e}")
+            traceback.print_exc()
+
 
 class GlobalHotkeyEmitter(QObject):
     """Thread-safe signal dispatcher bridging background pynput callbacks to the Qt main thread."""
@@ -11645,6 +11758,7 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
         self._ocr_workers: list[OCRWorker] = []
         self._doc_workers: list[DocExportWorker] = []
         self._dialogs: list[QDialog] = []
+        self._active_pdf_processes: dict[str, QProcess] = {}
         self._is_processing = False
         self.process_file_action = self.process_dropped_files
         self.keep_awake_manager = KeepAwakeManager()
@@ -12073,6 +12187,9 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
 
             if valid_paths:
                 self._start_conversion(valid_paths, "ADD BG")
+        elif act_upper in ("PDF", "TO PDF", "TO_PDF", "CONVERT TO PDF"):
+            for path in file_paths:
+                self._handle_pdf_conversion(path)
         elif act_upper in ConversionWorker.FORMAT_MAP:
             self._start_conversion(file_paths, act_upper)
 
@@ -12142,6 +12259,14 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
             file_filter = (
                 "Images (*.png *.jpg *.jpeg *.webp *.bmp);;All Files (*.*);;All Files (*)"
             )
+        elif act_upper in ("PDF", "TO PDF", "TO_PDF", "CONVERT TO PDF"):
+            file_filter = (
+                "Supported Files (*.png *.jpg *.jpeg *.webp *.bmp *.tiff *.docx *.doc *.odt *.rtf *.xlsx *.xls *.ods *.csv *.pptx *.ppt *.odp *.txt *.md *.html);;"
+                "Images (*.png *.jpg *.jpeg *.webp *.bmp *.tiff);;"
+                "Office Documents (*.docx *.doc *.odt *.rtf *.xlsx *.xls *.ods *.csv *.pptx *.ppt *.odp);;"
+                "Text Documents (*.txt *.md *.html);;"
+                "All Files (*.*);;All Files (*)"
+            )
         elif act_upper in ("COLOR", "OCR", "AI DETECT", "AI_DETECT"):
             file_filter = (
                 "Images (*.png *.jpg *.jpeg *.webp *.bmp *.tiff *.tif *.heic *.avif);;All Files (*.*);;All Files (*)"
@@ -12178,6 +12303,12 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
 
     def _start_conversion(self, file_paths: list[str], target_format: str) -> None:
         """Spawn a background thread to convert dropped files."""
+        fmt_upper = target_format.strip().upper()
+        if fmt_upper in ("PDF", "TO PDF", "TO_PDF", "CONVERT TO PDF"):
+            for path in file_paths:
+                self._handle_pdf_conversion(path)
+            return
+
         self._is_processing = True
 
         # Provide visual loading/processing feedback in the center pill
@@ -12303,6 +12434,315 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
     def _cleanup_worker(self, worker: ConversionWorker) -> None:
         if worker in self._workers:
             self._workers.remove(worker)
+
+    def _show_pdf_error(self, err_msg: str) -> None:
+        """Show error message in center pill and toast, resetting modal state."""
+        print(f"[QuickDrop PDF ERROR] {err_msg}")
+        self._is_processing = False
+        self._modal_open = False
+        if hasattr(self, "_bridge") and hasattr(self._bridge, "set_modal_open"):
+            self._bridge.set_modal_open(False)
+        self.page().runJavaScript(
+            f"""
+            (function() {{
+                if (window.notifyModalState) window.notifyModalState(false);
+                window.isProcessing = false;
+                const cat = document.getElementById('tooltip-category');
+                const txt = document.getElementById('tooltip-text');
+                if (cat) cat.textContent = 'Error';
+                if (txt) txt.textContent = 'Failed';
+                if (window.showToast) window.showToast({json.dumps(err_msg)}, 'error');
+                setTimeout(() => {{
+                    if (window.clearHover && !window.isProcessing) window.clearHover();
+                }}, 1500);
+            }})();
+            """
+        )
+
+    def _show_pdf_success(self, output_path: str) -> None:
+        """Show success in center pill and toast, resetting modal state."""
+        base_name = os.path.basename(output_path)
+        print(f"[QuickDrop PDF] Successfully converted -> '{output_path}'")
+        self._is_processing = False
+        self._modal_open = False
+        if hasattr(self, "_bridge") and hasattr(self._bridge, "set_modal_open"):
+            self._bridge.set_modal_open(False)
+        msg = f"Saved: {base_name}"
+        self.page().runJavaScript(
+            f"""
+            (function() {{
+                if (window.notifyModalState) window.notifyModalState(false);
+                window.isProcessing = false;
+                const cat = document.getElementById('tooltip-category');
+                const txt = document.getElementById('tooltip-text');
+                if (cat) cat.textContent = 'Completed';
+                if (txt) txt.textContent = '✓ Done';
+                if (window.showToast) window.showToast({json.dumps(msg)}, 'success');
+                setTimeout(() => {{
+                    if (window.clearHover && !window.isProcessing) window.clearHover();
+                }}, 1200);
+            }})();
+            """
+        )
+
+    def _set_pdf_processing_state(self, subtitle: str = "Converting to PDF...") -> LoadingDialog:
+        """Set UI to processing state and display LoadingDialog."""
+        self._is_processing = True
+        self._modal_open = True
+        if hasattr(self, "_bridge") and hasattr(self._bridge, "set_modal_open"):
+            self._bridge.set_modal_open(True)
+        self.page().runJavaScript(
+            """
+            window.isProcessing = true;
+            if (window.notifyModalState) window.notifyModalState(true);
+            (function() {
+                const cat = document.getElementById('tooltip-category');
+                const txt = document.getElementById('tooltip-text');
+                const tip = document.getElementById('tooltip');
+                if (cat) cat.textContent = 'Processing';
+                if (txt) txt.textContent = 'Converting to PDF...';
+                if (tip) tip.classList.add('visible');
+            })();
+            """
+        )
+        loading_dialog = LoadingDialog(
+            title="Processing... Please wait",
+            subtitle=subtitle,
+            parent=self,
+        )
+
+        def on_dialog_closed():
+            self._modal_open = False
+            if hasattr(self, "_bridge") and hasattr(self._bridge, "set_modal_open"):
+                self._bridge.set_modal_open(False)
+            self.page().runJavaScript("if (window.notifyModalState) window.notifyModalState(false);")
+
+        loading_dialog.finished.connect(on_dialog_closed)
+        loading_dialog.show()
+        return loading_dialog
+
+    def _handle_pdf_conversion(self, file_path: str) -> None:
+        """Handle bulletproof conversion of images or documents to PDF."""
+        try:
+            # 1. Bulletproof Input Validation (Fail Fast - Before Any Processing)
+            is_valid, err_msg, category = validate_pdf_input(file_path)
+            if not is_valid:
+                self._show_pdf_error(err_msg)
+                return
+
+            abs_path = os.path.abspath(file_path)
+            if category == "image":
+                self._convert_image_to_pdf_safe(abs_path)
+            elif category == "document":
+                self._convert_document_to_pdf_async(abs_path)
+            else:
+                self._show_pdf_error(
+                    "Unsupported file type. PDF Converter supports images, Office documents (Word, Excel, PowerPoint), and text files."
+                )
+        except Exception as e:
+            print(f"[QuickDrop ERROR] _handle_pdf_conversion exception for '{file_path}': {e}")
+            traceback.print_exc()
+            self._show_pdf_error(f"Failed to process file: {str(e)}")
+
+    def _convert_image_to_pdf_safe(self, abs_path: str) -> None:
+        """Safely convert an image file to PDF using Pillow."""
+        loading_dialog = None
+        try:
+            # 1. Verify readable image
+            try:
+                with Image.open(abs_path) as img:
+                    img.verify()
+                with Image.open(abs_path) as img:
+                    img.load()
+            except Exception as verify_err:
+                print(f"[QuickDrop ERROR] Corrupted/unreadable image ({abs_path}): {verify_err}")
+                self._show_pdf_error("Corrupted or unreadable image file.")
+                return
+
+            loading_dialog = self._set_pdf_processing_state("Converting image to PDF...")
+
+            with Image.open(abs_path) as img:
+                img.load()
+                # Cleanly convert RGBA/P/LA to RGB before saving as PDF
+                if img.mode in ("RGBA", "LA"):
+                    bg = Image.new("RGB", img.size, (255, 255, 255))
+                    bg.paste(img, mask=img.split()[-1])
+                    rgb_img = bg
+                elif img.mode == "P":
+                    rgba = img.convert("RGBA")
+                    if "transparency" in img.info or (rgba.mode == "RGBA" and rgba.getextrema()[-1][0] < 255):
+                        bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                        bg.paste(rgba, mask=rgba.split()[-1])
+                        rgb_img = bg
+                    else:
+                        rgb_img = img.convert("RGB")
+                elif img.mode != "RGB":
+                    rgb_img = img.convert("RGB")
+                else:
+                    rgb_img = img.copy()
+
+                output_path = get_unique_pdf_output_path(abs_path)
+                rgb_img.save(output_path, "PDF", resolution=100.0)
+
+            if not os.path.isfile(output_path) or os.path.getsize(output_path) == 0:
+                raise RuntimeError("Generated PDF file is missing or empty.")
+
+            if loading_dialog:
+                try:
+                    loading_dialog.close()
+                except Exception:
+                    pass
+            self._show_pdf_success(output_path)
+
+        except Exception as e:
+            print(f"[QuickDrop ERROR] Failed to convert image to PDF ({abs_path}): {e}")
+            traceback.print_exc()
+            if loading_dialog:
+                try:
+                    loading_dialog.close()
+                except Exception:
+                    pass
+            self._show_pdf_error("Corrupted or unreadable image file.")
+
+    def _convert_document_to_pdf_async(self, abs_path: str) -> None:
+        """Asynchronously convert Office/text document to PDF via LibreOffice and QProcess."""
+        # Locate LibreOffice binary
+        lo_bin = shutil.which("libreoffice") or shutil.which("soffice")
+        if not lo_bin:
+            self._show_pdf_error(
+                "LibreOffice is required to convert documents to PDF. Install it via: sudo apt install libreoffice"
+            )
+            return
+
+        try:
+            temp_dir = tempfile.mkdtemp(prefix="quickdrop_pdf_")
+            profile_dir = os.path.join(temp_dir, "profile")
+            os.makedirs(profile_dir, exist_ok=True)
+        except Exception as dir_err:
+            print(f"[QuickDrop ERROR] Failed to create temp directory for PDF conversion: {dir_err}")
+            self._show_pdf_error("Failed to convert document. Make sure the file is not corrupted or password-protected.")
+            return
+
+        loading_dialog = self._set_pdf_processing_state("Converting document with LibreOffice...")
+
+        proc = QProcess(self)
+        proc_env = QtCore.QProcessEnvironment.systemEnvironment()
+        proc.setProcessEnvironment(proc_env)
+        proc_key = f"pdf_doc_{abs_path}_{time.time()}"
+        self._active_pdf_processes[proc_key] = proc
+
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.setInterval(60000)  # 60 seconds timeout guard
+
+        stderr_buf = bytearray()
+        is_handled = False
+
+        def cleanup():
+            timer.stop()
+            self._active_pdf_processes.pop(proc_key, None)
+            if loading_dialog:
+                try:
+                    loading_dialog.close()
+                except Exception:
+                    pass
+            try:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+            except Exception:
+                pass
+
+        def on_timeout():
+            nonlocal is_handled
+            if is_handled:
+                return
+            is_handled = True
+            print(f"[QuickDrop WARNING] LibreOffice conversion timed out for '{abs_path}'")
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            cleanup()
+            self._show_pdf_error("Conversion timed out. The document may be corrupted or password-protected.")
+
+        def on_stderr():
+            try:
+                stderr_buf.extend(proc.readAllStandardError().data())
+            except Exception:
+                pass
+
+        def on_finished(exit_code: int, exit_status: QProcess.ExitStatus):
+            nonlocal is_handled
+            if is_handled:
+                return
+            is_handled = True
+
+            try:
+                generated_pdfs = []
+                if os.path.exists(temp_dir):
+                    for f in os.listdir(temp_dir):
+                        if f.lower().endswith(".pdf"):
+                            generated_pdfs.append(os.path.join(temp_dir, f))
+
+                if exit_code == 0 and generated_pdfs:
+                    base_name = os.path.splitext(os.path.basename(abs_path))[0]
+                    expected_name = f"{base_name}.pdf".lower()
+                    matching = [p for p in generated_pdfs if os.path.basename(p).lower() == expected_name]
+                    gen_pdf = matching[0] if matching else generated_pdfs[0]
+
+                    final_output_path = get_unique_pdf_output_path(abs_path)
+                    shutil.move(gen_pdf, final_output_path)
+
+                    if os.path.isfile(final_output_path) and os.path.getsize(final_output_path) > 0:
+                        cleanup()
+                        self._show_pdf_success(final_output_path)
+                        return
+                    else:
+                        raise RuntimeError("Generated PDF file is missing or empty.")
+                else:
+                    err_text = bytes(stderr_buf).decode("utf-8", errors="replace")
+                    print(f"[QuickDrop ERROR] Document conversion failed (code {exit_code}): {err_text}")
+                    cleanup()
+                    self._show_pdf_error("Failed to convert document. Make sure the file is not corrupted or password-protected.")
+            except Exception as e:
+                print(f"[QuickDrop ERROR] Document conversion move/save error: {e}")
+                traceback.print_exc()
+                cleanup()
+                self._show_pdf_error("Failed to convert document. Make sure the file is not corrupted or password-protected.")
+
+        def on_error(process_error: QProcess.ProcessError):
+            nonlocal is_handled
+            if is_handled:
+                return
+            is_handled = True
+            print(f"[QuickDrop ERROR] LibreOffice QProcess error ({process_error}) for '{abs_path}'")
+            cleanup()
+            self._show_pdf_error("Failed to convert document. Make sure the file is not corrupted or password-protected.")
+
+        proc.readyReadStandardError.connect(on_stderr)
+        proc.finished.connect(on_finished)
+        proc.errorOccurred.connect(on_error)
+        timer.timeout.connect(on_timeout)
+
+        # Arguments list: passed as a list (never shell=True), handles filenames with spaces, Unicode, Arabic safely
+        args = [
+            f"-env:UserInstallation=file://{profile_dir}",
+            "--headless",
+            "--norestore",
+            "--convert-to",
+            "pdf",
+            "--outdir",
+            temp_dir,
+            abs_path,
+        ]
+
+        print(f"[QuickDrop] Starting document conversion QProcess: {lo_bin} {' '.join(args)}")
+        timer.start()
+        try:
+            proc.start(lo_bin, args)
+        except Exception as start_err:
+            print(f"[QuickDrop ERROR] Failed to start QProcess for LibreOffice: {start_err}")
+            cleanup()
+            self._show_pdf_error("Failed to convert document. Make sure the file is not corrupted or password-protected.")
 
     def _start_ocr(self, file_paths: list[str]) -> None:
         """Asynchronously extract text using EasyOCR in a background QThread."""
@@ -12717,8 +13157,20 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
         """Forward manual drag release from JS."""
         self._bridge.stop_drag()
 
+    def cleanup_pdf_processes(self) -> None:
+        """Kills active PDF conversion QProcesses."""
+        for path, proc in list(self._active_pdf_processes.items()):
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        self._active_pdf_processes.clear()
+        if hasattr(self, "_bridge") and hasattr(self._bridge, "cleanup_pdf_processes"):
+            self._bridge.cleanup_pdf_processes()
+
     def close_app(self) -> None:
         """Gracefully close and exit the application."""
+        self.cleanup_pdf_processes()
         self._bridge.close_app()
 
     def trigger_action(self, action_name: str) -> None:

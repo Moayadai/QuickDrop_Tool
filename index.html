@@ -2264,30 +2264,51 @@
     /* Floating Toast Notification */
     .toast-notification {
       position: absolute;
-      bottom: 18px;
+      bottom: 20px;
       left: 50%;
       transform: translateX(-50%);
+      width: max-content;
+      max-width: calc(100vw - 32px);
+      box-sizing: border-box;
       background: rgba(255, 255, 255, 0.88);
       backdrop-filter: blur(20px) saturate(180%);
       -webkit-backdrop-filter: blur(20px) saturate(180%);
       border: 1px solid rgba(255, 59, 48, 0.35);
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
-      border-radius: 50px;
-      padding: 8px 18px;
+      border-radius: 10px;
+      padding: 10px 16px;
       display: flex;
       align-items: center;
+      justify-content: center;
       gap: 8px;
       z-index: 2000;
       font-size: 12.5px;
       font-weight: 700;
       color: #d32f2f;
-      white-space: nowrap;
+      white-space: normal;
+      word-wrap: break-word;
+      overflow-wrap: break-word;
+      text-align: center;
+      line-height: 1.4;
       pointer-events: none;
       animation: toastSlideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
     }
     .toast-notification.success {
       border-color: rgba(52, 199, 89, 0.35);
       color: #2e7d32;
+    }
+    .toast-icon {
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .toast-message {
+      white-space: normal;
+      word-wrap: break-word;
+      overflow-wrap: break-word;
+      text-align: center;
+      line-height: 1.4;
     }
     @keyframes toastSlideUp {
       from {
@@ -3157,6 +3178,32 @@
 
     window.closeEditModal = function() {
       window.setModalOpen(false);
+    };
+
+    window.openPdfModal = function(filePath) {
+      window.setModalOpen(true);
+      const b = window.backend || window.bridge || (typeof backend !== 'undefined' ? backend : (typeof bridge !== 'undefined' ? bridge : null));
+      if (b && typeof b.open_pdf_dialog === 'function' && filePath) {
+        b.open_pdf_dialog(filePath);
+      }
+    };
+
+    window.closePdfModal = function() {
+      window.setModalOpen(false);
+    };
+
+    window.handlePdfResponse = function(response) {
+      if (!response) return;
+      if (typeof response === 'string') {
+        try { response = JSON.parse(response); } catch (_) {}
+      }
+      if (response.status === 'error') {
+        const msg = response.message || 'Failed to convert document.';
+        if (window.showToast) window.showToast(msg, 'error');
+      } else if (response.status === 'success') {
+        const fileName = response.fileName || 'document.pdf';
+        if (window.showToast) window.showToast(`Saved: ${fileName}`, 'success');
+      }
     };
 
     window.openCompressModal = function(filePath, origSizeMB) {
@@ -6110,13 +6157,15 @@
         e.target.closest('#addBgModal') ||
         e.target.closest('#editModal') ||
         e.target.closest('#editContainer') ||
+        e.target.closest('#pdfModal') ||
         e.target.closest('.crop-modal') ||
         e.target.closest('.compress-modal') ||
         e.target.closest('.watermark-modal') ||
         e.target.closest('.redact-modal') ||
         e.target.closest('.metadata-modal') ||
         e.target.closest('.add-bg-modal') ||
-        e.target.closest('.edit-modal')
+        e.target.closest('.edit-modal') ||
+        e.target.closest('.pdf-modal')
       ) {
         return;
       }
@@ -6138,9 +6187,11 @@
                             e.target.closest('.metadata-modal') ||
                             e.target.closest('.add-bg-modal') ||
                             e.target.closest('.edit-modal') ||
+                            e.target.closest('.pdf-modal') ||
                             e.target.closest('#addBgModal') ||
                             e.target.closest('#editModal') ||
                             e.target.closest('#editContainer') ||
+                            e.target.closest('#pdfModal') ||
                             e.target.closest('#redactModal') ||
                             e.target.closest('#metadataModal') ||
                             e.target.closest('#redactCanvas') ||
