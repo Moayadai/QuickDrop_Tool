@@ -21,7 +21,7 @@ A modern, high-performance desktop productivity and media utility built with **P
 
 - **Python**: Version `3.10` or higher
 - **OS**: Linux (X11 / Wayland), macOS, or Windows
-- **Hugging Face Account**: A free [Hugging Face User Access Token](https://huggingface.co/settings/tokens) for AI Image Detection.
+- **AI Detection**: 100% Offline Forensic Analyzer (Zero API keys, Zero model downloads)
 
 ---
 
@@ -46,23 +46,6 @@ venv\Scripts\activate         # On Windows
 pip install --upgrade pip
 pip install -r requirements.txt
 ```
-
----
-
-## 🔑 Environment Configuration
-
-QuickDrop requires a Hugging Face API key for the AI Image Detection feature.
-
-1. Copy the example environment file:
-   ```bash
-   cp .env.example .env
-   ```
-2. Open `.env` and add your Hugging Face API token:
-   ```env
-   HF_API_KEY="your_huggingface_token_here"
-   ```
-
-> **Note:** `.env` is strictly excluded by `.gitignore` to protect your API credentials.
 
 ---
 

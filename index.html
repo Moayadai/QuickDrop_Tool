@@ -1895,6 +1895,242 @@
     }
 
     /* ── Mobile-Like Visual Video Studio (Simultaneous Trim & Crop) ── */
+    /* ── AI Image Inspector Modal (Original QuickDrop Light Theme Aesthetic) ── */
+    .ai-detect-modal {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 440px;
+      max-height: 540px;
+      overflow-y: auto;
+      background: #FFFFFF;
+      border: 1px solid #E5E7EB;
+      border-radius: 20px;
+      padding: 22px 24px;
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.12), 0 4px 12px rgba(0, 0, 0, 0.05);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      z-index: 1000;
+      color: #111827;
+      display: none;
+      box-sizing: border-box;
+      user-select: text;
+      -webkit-font-smoothing: antialiased;
+    }
+    .ai-detect-modal::-webkit-scrollbar {
+      width: 4px;
+    }
+    .ai-detect-modal::-webkit-scrollbar-thumb {
+      background: rgba(0, 0, 0, 0.14);
+      border-radius: 4px;
+    }
+    .ai-detect-modal.visible {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .ai-detect-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .ai-detect-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .ai-detect-header-icon {
+      color: #FF5500;
+      width: 18px;
+      height: 18px;
+    }
+    .ai-detect-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: #111827;
+      letter-spacing: -0.2px;
+    }
+    .ai-detect-close {
+      background: transparent;
+      border: none;
+      color: #9CA3AF;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      border-radius: 6px;
+      width: 26px;
+      height: 26px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.15s ease;
+    }
+    .ai-detect-close:hover {
+      background: rgba(0, 0, 0, 0.06);
+      color: #111827;
+    }
+    .ai-detect-file-strip {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 12px;
+      background: #F9FAFB;
+      border: 1px solid #E5E7EB;
+      border-radius: 12px;
+    }
+    .ai-detect-thumb {
+      width: 48px;
+      height: 48px;
+      border-radius: 8px;
+      border: 1px solid #E5E7EB;
+      object-fit: cover;
+      background: #F3F4F6;
+    }
+    .ai-detect-file-info {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      overflow: hidden;
+    }
+    .ai-detect-filename {
+      font-size: 13px;
+      font-weight: 600;
+      color: #111827;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ai-detect-meta {
+      font-size: 11px;
+      color: #6B7280;
+    }
+    .ai-detect-verdict-card {
+      background: #F9FAFB;
+      border: 1px solid #E5E7EB;
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .ai-detect-verdict-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .ai-detect-pill {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.6px;
+      padding: 4px 9px;
+      border-radius: 6px;
+      text-transform: uppercase;
+    }
+    .ai-detect-pill.ai {
+      background: #FEF2F2;
+      color: #DC2626;
+      border: 1px solid #FECACA;
+    }
+    .ai-detect-pill.authentic {
+      background: #ECFDF5;
+      color: #059669;
+      border: 1px solid #A7F3D0;
+    }
+    .ai-detect-pill.uncertain {
+      background: #FFFBEB;
+      color: #D97706;
+      border: 1px solid #FDE68A;
+    }
+    .ai-detect-pct {
+      font-size: 24px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      font-family: ui-monospace, SFMono-Regular, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto;
+    }
+    .ai-detect-pct.ai { color: #DC2626; }
+    .ai-detect-pct.authentic { color: #059669; }
+    .ai-detect-pct.uncertain { color: #D97706; }
+    .ai-detect-bar-track {
+      width: 100%;
+      height: 6px;
+      background: #E5E7EB;
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    .ai-detect-bar-fill {
+      height: 100%;
+      border-radius: 3px;
+      transition: width 0.3s ease;
+    }
+    .ai-detect-bar-fill.ai { background: #EF4444; }
+    .ai-detect-bar-fill.authentic { background: #10B981; }
+    .ai-detect-bar-fill.uncertain { background: #F59E0B; }
+    .ai-detect-signals-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 4px;
+    }
+    .ai-detect-signal-cell-label {
+      border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+      padding: 8px 0;
+      text-align: left;
+    }
+    .ai-detect-signal-cell-value {
+      border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+      padding: 8px 0;
+      text-align: right;
+      color: #111827;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .ai-detect-status-dot {
+      font-size: 9px;
+      vertical-align: middle;
+      margin-right: 5px;
+    }
+    .ai-detect-status-dot.green { color: #10B981; }
+    .ai-detect-status-dot.red { color: #EF4444; }
+    .ai-detect-status-dot.amber { color: #F59E0B; }
+    .ai-detect-status-dot.neutral { color: #6B7280; }
+    .ai-detect-signal-name {
+      font-size: 11px;
+      font-weight: 700;
+      color: #6B7280;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+    }
+    .ai-detect-footer-caption {
+      text-align: center;
+      margin-top: 4px;
+      font-size: 11px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #6B7280;
+    }
+    .ai-detect-footer-caption .engine-dot {
+      color: #10B981;
+      font-size: 8px;
+      vertical-align: middle;
+      margin-right: 4px;
+    }
+    .ai-detect-btn-primary {
+      background-color: #FF5500;
+      color: #FFFFFF;
+      border: none;
+      border-radius: 10px;
+      padding: 10px 16px;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+      margin-top: 6px;
+      transition: background 0.15s ease;
+    }
+    .ai-detect-btn-primary:hover {
+      background-color: #FF661A;
+    }
+    .ai-detect-btn-primary:active {
+      background-color: #E04B00;
+    }
+
     .crop-modal {
       position: absolute;
       top: 50%;
@@ -3191,6 +3427,50 @@
           </button>
         </div>
       </div>
+    </div>
+
+    <!-- AI Image Inspector Modal (Linear / Raycast / macOS Dark Aesthetic) -->
+    <div id="aiDetectModal" class="ai-detect-modal">
+      <div class="ai-detect-header">
+        <div class="ai-detect-title-row">
+          <svg class="ai-detect-header-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3.5"/>
+            <path d="M3 9V5a2 2 0 0 1 2-2h4"/>
+            <path d="M15 3h4a2 2 0 0 1 2 2v4"/>
+            <path d="M21 15v4a2 2 0 0 1-2 2h-4"/>
+            <path d="M9 21H5a2 2 0 0 1-2-2v-4"/>
+          </svg>
+          <span class="ai-detect-title">AI Image Inspector</span>
+        </div>
+        <button type="button" class="ai-detect-close" onclick="closeAiDetectModal()" aria-label="Close">✕</button>
+      </div>
+
+      <div class="ai-detect-file-strip">
+        <img id="aiDetectThumb" class="ai-detect-thumb" src="" alt="Thumbnail" />
+        <div class="ai-detect-file-info">
+          <span id="aiDetectFilename" class="ai-detect-filename">filename.png</span>
+          <span id="aiDetectMeta" class="ai-detect-meta">0 × 0 · 0 KB</span>
+        </div>
+      </div>
+
+      <div class="ai-detect-verdict-card">
+        <div class="ai-detect-verdict-row">
+          <span id="aiDetectVerdictPill" class="ai-detect-pill authentic">LIKELY AUTHENTIC</span>
+          <span id="aiDetectPct" class="ai-detect-pct">98%</span>
+        </div>
+        <div class="ai-detect-bar-track">
+          <div id="aiDetectBarFill" class="ai-detect-bar-fill authentic" style="width: 98%;"></div>
+        </div>
+        <table class="ai-detect-signals-table" id="aiDetectSignalsTable">
+          <!-- Populated dynamically with structured key-value signal rows -->
+        </table>
+      </div>
+
+      <div class="ai-detect-footer-caption">
+        <span class="engine-dot">●</span> <span id="aiDetectEngineLabel">Engine: Local ONNX (Offline)</span>
+      </div>
+
+      <button type="button" class="ai-detect-btn-primary" onclick="closeAiDetectModal()">Done</button>
     </div>
 
     <!-- Video Studio Modal (Integrated Visual Trim & Spatial Crop) -->
@@ -4606,6 +4886,18 @@
       }
     };
 
+    window.closeAiDetectModal = function() {
+      const modal = document.getElementById('aiDetectModal');
+      if (modal) {
+        modal.classList.remove('visible');
+      }
+      window.notifyModalState(false);
+      const b = window.backend || (typeof backend !== 'undefined' ? backend : null);
+      if (b && typeof b.setModalOpen === 'function') {
+        b.setModalOpen(false);
+      }
+    };
+
     window.closeMetadataModal = function() {
       const modal = document.getElementById('metadataModal');
       if (modal) {
@@ -5861,6 +6153,11 @@
         metadataModalEl.addEventListener('mousedown', (e) => { e.stopPropagation(); });
         metadataModalEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
       }
+      const aiDetectModalEl = document.getElementById('aiDetectModal');
+      if (aiDetectModalEl) {
+        aiDetectModalEl.addEventListener('mousedown', (e) => { e.stopPropagation(); });
+        aiDetectModalEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+      }
       const redactCanvasEl = document.getElementById('redactCanvas');
       if (redactCanvasEl) {
         redactCanvasEl.addEventListener('mousedown', (e) => { e.stopPropagation(); });
@@ -6692,6 +6989,8 @@
         e.target.closest('#addBgModal') ||
         e.target.closest('#editModal') ||
         e.target.closest('#editContainer') ||
+        e.target.closest('#aiDetectContainer') ||
+        e.target.closest('#aiDetectModal') ||
         e.target.closest('#pdfModal') ||
         e.target.closest('.crop-modal') ||
         e.target.closest('.compress-modal') ||
@@ -6701,6 +7000,7 @@
         e.target.closest('.translate-modal') ||
         e.target.closest('.add-bg-modal') ||
         e.target.closest('.edit-modal') ||
+        e.target.closest('.ai-detect-modal') ||
         e.target.closest('.pdf-modal')
       ) {
         return;
@@ -6726,10 +7026,13 @@
                             e.target.closest('.metadata-modal') ||
                             e.target.closest('.add-bg-modal') ||
                             e.target.closest('.edit-modal') ||
+                            e.target.closest('.ai-detect-modal') ||
                             e.target.closest('.pdf-modal') ||
                             e.target.closest('#addBgModal') ||
                             e.target.closest('#editModal') ||
                             e.target.closest('#editContainer') ||
+                            e.target.closest('#aiDetectContainer') ||
+                            e.target.closest('#aiDetectModal') ||
                             e.target.closest('#pdfModal') ||
                             e.target.closest('#redactModal') ||
                             e.target.closest('#metadataModal') ||
