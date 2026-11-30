@@ -69,10 +69,17 @@ except ImportError:
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps, UnidentifiedImageError
 from PIL.ExifTags import GPSTAGS, TAGS
-import pillow_heif
+try:
+    import pillow_heif
+    if hasattr(pillow_heif, "register_heif_opener"):
+        pillow_heif.register_heif_opener()
+except Exception:
+    pass
 
-pillow_heif.register_heif_opener()
-import pillow_avif
+try:
+    import pillow_avif
+except Exception:
+    pass
 
 # Ensure rembg has a writable cache path to avoid Read-only file system crashes
 _default_u2net = os.path.expanduser("~/.u2net")
@@ -4564,6 +4571,129 @@ def get_unique_pdf_output_path(input_path: str) -> str:
     while os.path.exists(candidate):
         counter += 1
         candidate = os.path.join(dir_name, f"{base_name}_{counter}.pdf")
+    return candidate
+
+
+IMAGE_CONVERT_INPUT_EXTS = {
+    ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif", ".gif", ".heic", ".heif", ".avif"
+}
+DOCX_CONVERT_INPUT_EXTS = {
+    ".pdf", ".doc", ".odt", ".rtf", ".txt", ".md", ".html"
+}
+
+TARGET_DISPLAY_NAMES = {
+    "JPG": "JPG",
+    "JPEG": "JPG",
+    "PNG": "PNG",
+    "WEBP": "WEBP",
+    "HEIC": "HEIC",
+    "HEIF": "HEIC",
+    "TIFF": "TIFF",
+    "TIF": "TIFF",
+    "AVIF": "AVIF",
+    "DOCX": "DOCX",
+}
+
+TARGET_FORMAT_EXTS = {
+    "JPG": {".jpg", ".jpeg"},
+    "JPEG": {".jpg", ".jpeg"},
+    "PNG": {".png"},
+    "WEBP": {".webp"},
+    "HEIC": {".heic", ".heif"},
+    "HEIF": {".heic", ".heif"},
+    "TIFF": {".tiff", ".tif"},
+    "TIF": {".tiff", ".tif"},
+    "AVIF": {".avif"},
+    "DOCX": {".docx"},
+}
+
+
+def validate_wheel_conversion_input(path: str, target_format: str) -> tuple[bool, str, str]:
+    """
+    Bulletproof input validation for conversion wheel tools: JPG, PNG, WEBP, HEIC, TIFF, AVIF, DOCX.
+    Checks items in exact required order:
+      1. Folder / Directory dropped -> "Folders are not supported. Please drop a single file."
+      2. Missing / inaccessible file -> "File not found or cannot be accessed."
+      3. Empty 0-byte file -> "Cannot convert an empty file (0 bytes)."
+      4. Already in target format -> "This file is already in <TARGET> format."
+      5. Supported extensions ONLY -> ('image' or 'document')
+         - If non-image dropped on image converter: "Unsupported file type. <TARGET> converter only supports image files."
+         - If non-document dropped on DOCX converter: "Unsupported file type. DOCX converter supports PDF, Word (.doc), ODT, RTF, and text files."
+
+    Returns:
+      (is_valid: bool, error_message: str, category: 'image' | 'document' | '')
+    """
+    target_format = target_format.strip().upper()
+    target_display = TARGET_DISPLAY_NAMES.get(target_format, target_format)
+
+    if not path or not isinstance(path, str):
+        return False, "File not found or cannot be accessed.", ""
+
+    clean_path = path.strip()
+    if clean_path.startswith("file://") or clean_path.startswith("file:"):
+        try:
+            local = QUrl(clean_path).toLocalFile()
+            if local:
+                clean_path = local
+        except Exception:
+            pass
+
+    clean_path = clean_path.split("?")[0].split("#")[0]
+
+    try:
+        # 1. Folder / Directory (os.path.isdir)
+        if os.path.isdir(clean_path):
+            return False, "Folders are not supported. Please drop a single file.", ""
+
+        # 2. Missing / inaccessible file (not os.path.isfile)
+        if not os.path.isfile(clean_path):
+            return False, "File not found or cannot be accessed.", ""
+
+        # 3. Empty 0-byte file (os.path.getsize == 0)
+        try:
+            if os.path.getsize(clean_path) == 0:
+                return False, "Cannot convert an empty file (0 bytes).", ""
+        except OSError:
+            return False, "File not found or cannot be accessed.", ""
+
+        # 4. Already in target format
+        clean_ext = os.path.splitext(clean_path.lower())[1]
+        target_exts = TARGET_FORMAT_EXTS.get(target_format, set())
+        if clean_ext in target_exts:
+            return False, f"This file is already in {target_display} format.", ""
+
+        # 5. Extension check by category
+        if target_display == "DOCX":
+            if clean_ext in DOCX_CONVERT_INPUT_EXTS:
+                return True, "", "document"
+            else:
+                return False, "Unsupported file type. DOCX converter supports PDF, Word (.doc), ODT, RTF, and text files.", ""
+        else:
+            # Image targets: JPG, PNG, WEBP, HEIC, TIFF, AVIF
+            if clean_ext in IMAGE_CONVERT_INPUT_EXTS:
+                return True, "", "image"
+            else:
+                return False, f"Unsupported file type. {target_display} converter only supports image files.", ""
+
+    except Exception as e:
+        print(f"[QuickDrop ERROR] validate_wheel_conversion_input exception for '{path}': {e}")
+        return False, f"File access error: {str(e)}", ""
+
+
+def get_unique_output_path(input_path: str, target_ext: str) -> str:
+    """
+    Generates a unique, non-conflicting output filename like photo_1.jpg, photo_1.webp, or document_1.docx.
+    NEVER overwrites existing files.
+    """
+    if not target_ext.startswith("."):
+        target_ext = f".{target_ext}"
+    dir_name = os.path.dirname(os.path.abspath(input_path))
+    base_name = os.path.splitext(os.path.basename(input_path))[0]
+    counter = 1
+    candidate = os.path.join(dir_name, f"{base_name}_{counter}{target_ext}")
+    while os.path.exists(candidate):
+        counter += 1
+        candidate = os.path.join(dir_name, f"{base_name}_{counter}{target_ext}")
     return candidate
 
 
@@ -9515,9 +9645,11 @@ class QuickDropBridge(QObject):
         self._active_redact_thumb_processes: dict[str, QProcess] = {}
         self._active_metadata_processes: dict[str, QProcess] = {}
         self._active_pdf_processes: dict[str, QProcess] = {}
+        self._active_docx_processes: dict[str, QProcess] = {}
         import atexit
         atexit.register(self.cleanup_preview_proxy)
         atexit.register(self.cleanup_pdf_processes)
+        atexit.register(self.cleanup_docx_processes)
         atexit.register(self.cleanup_watermark_processes)
         atexit.register(self.cleanup_watermark_preview)
         atexit.register(self.cleanup_redact_processes)
@@ -9597,6 +9729,7 @@ class QuickDropBridge(QObject):
     def close_app(self) -> None:
         print("DEBUG: close_app called")
         self.cleanup_pdf_processes()
+        self.cleanup_docx_processes()
         self.cleanup_preview_proxy()
         if hasattr(self.window, "keep_awake_manager"):
             self.window.keep_awake_manager.stop()
@@ -10025,6 +10158,15 @@ class QuickDropBridge(QObject):
             except Exception:
                 pass
         self._active_pdf_processes.clear()
+
+    def cleanup_docx_processes(self) -> None:
+        """Kills active DOCX conversion QProcesses upon application exit."""
+        for path, proc in list(self._active_docx_processes.items()):
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        self._active_docx_processes.clear()
 
     def cleanup_watermark_processes(self) -> None:
         """Kills active watermark QProcesses upon application exit."""
@@ -11759,6 +11901,7 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
         self._doc_workers: list[DocExportWorker] = []
         self._dialogs: list[QDialog] = []
         self._active_pdf_processes: dict[str, QProcess] = {}
+        self._active_docx_processes: dict[str, QProcess] = {}
         self._is_processing = False
         self.process_file_action = self.process_dropped_files
         self.keep_awake_manager = KeepAwakeManager()
@@ -12032,7 +12175,10 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
             )
         elif act_upper == "OCR":
             self._start_ocr(file_paths)
-        elif act_upper in ("DOCX", "TXT"):
+        elif act_upper == "DOCX":
+            for path in file_paths:
+                self._handle_wheel_conversion(path, "DOCX")
+        elif act_upper == "TXT":
             self._start_doc_conversion(file_paths, act_upper)
         elif act_upper == "WATERMARK":
             for path in file_paths:
@@ -12190,6 +12336,10 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
         elif act_upper in ("PDF", "TO PDF", "TO_PDF", "CONVERT TO PDF"):
             for path in file_paths:
                 self._handle_pdf_conversion(path)
+        elif act_upper in ("JPG", "JPEG", "PNG", "WEBP", "HEIC", "HEIF", "TIFF", "TIF", "AVIF", "DOCX"):
+            target_fmt = "JPG" if act_upper == "JPEG" else ("HEIC" if act_upper == "HEIF" else ("TIFF" if act_upper == "TIF" else act_upper))
+            for path in file_paths:
+                self._handle_wheel_conversion(path, target_fmt)
         elif act_upper in ConversionWorker.FORMAT_MAP:
             self._start_conversion(file_paths, act_upper)
 
@@ -12267,6 +12417,18 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
                 "Text Documents (*.txt *.md *.html);;"
                 "All Files (*.*);;All Files (*)"
             )
+        elif act_upper == "DOCX":
+            file_filter = (
+                "Supported Documents (*.pdf *.doc *.odt *.rtf *.txt *.md *.html);;"
+                "PDF Documents (*.pdf);;"
+                "Word & Text Documents (*.doc *.odt *.rtf *.txt *.md *.html);;"
+                "All Files (*.*);;All Files (*)"
+            )
+        elif act_upper in ("JPG", "JPEG", "PNG", "WEBP", "HEIC", "HEIF", "TIFF", "TIF", "AVIF"):
+            file_filter = (
+                "Supported Images (*.png *.jpg *.jpeg *.webp *.bmp *.tiff *.tif *.gif *.heic *.heif *.avif);;"
+                "All Files (*.*);;All Files (*)"
+            )
         elif act_upper in ("COLOR", "OCR", "AI DETECT", "AI_DETECT"):
             file_filter = (
                 "Images (*.png *.jpg *.jpeg *.webp *.bmp *.tiff *.tif *.heic *.avif);;All Files (*.*);;All Files (*)"
@@ -12307,6 +12469,12 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
         if fmt_upper in ("PDF", "TO PDF", "TO_PDF", "CONVERT TO PDF"):
             for path in file_paths:
                 self._handle_pdf_conversion(path)
+            return
+
+        if fmt_upper in ("JPG", "JPEG", "PNG", "WEBP", "HEIC", "HEIF", "TIFF", "TIF", "AVIF", "DOCX"):
+            target_fmt = "JPG" if fmt_upper == "JPEG" else ("HEIC" if fmt_upper == "HEIF" else ("TIFF" if fmt_upper == "TIF" else fmt_upper))
+            for path in file_paths:
+                self._handle_wheel_conversion(path, target_fmt)
             return
 
         self._is_processing = True
@@ -12744,6 +12912,390 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
             cleanup()
             self._show_pdf_error("Failed to convert document. Make sure the file is not corrupted or password-protected.")
 
+    def _show_format_error(self, err_msg: str) -> None:
+        """Show error message in center pill and toast, resetting modal state."""
+        print(f"[QuickDrop FORMAT ERROR] {err_msg}")
+        self._is_processing = False
+        self._modal_open = False
+        if hasattr(self, "_bridge") and hasattr(self._bridge, "set_modal_open"):
+            self._bridge.set_modal_open(False)
+        self.page().runJavaScript(
+            f"""
+            (function() {{
+                if (window.notifyModalState) window.notifyModalState(false);
+                window.isProcessing = false;
+                const cat = document.getElementById('tooltip-category');
+                const txt = document.getElementById('tooltip-text');
+                if (cat) cat.textContent = 'Error';
+                if (txt) txt.textContent = 'Failed';
+                if (window.showToast) window.showToast({json.dumps(err_msg)}, 'error');
+                setTimeout(() => {{
+                    if (window.clearHover && !window.isProcessing) window.clearHover();
+                }}, 1500);
+            }})();
+            """
+        )
+
+    def _show_format_success(self, output_path: str) -> None:
+        """Show success in center pill and toast, resetting modal state."""
+        base_name = os.path.basename(output_path)
+        print(f"[QuickDrop] Successfully converted -> '{output_path}'")
+        self._is_processing = False
+        self._modal_open = False
+        if hasattr(self, "_bridge") and hasattr(self._bridge, "set_modal_open"):
+            self._bridge.set_modal_open(False)
+        msg = f"Saved: {base_name}"
+        self.page().runJavaScript(
+            f"""
+            (function() {{
+                if (window.notifyModalState) window.notifyModalState(false);
+                window.isProcessing = false;
+                const cat = document.getElementById('tooltip-category');
+                const txt = document.getElementById('tooltip-text');
+                if (cat) cat.textContent = 'Completed';
+                if (txt) txt.textContent = '✓ Done';
+                if (window.showToast) window.showToast({json.dumps(msg)}, 'success');
+                setTimeout(() => {{
+                    if (window.clearHover && !window.isProcessing) window.clearHover();
+                }}, 1200);
+            }})();
+            """
+        )
+
+    def _set_format_processing_state(self, subtitle: str = "Converting...") -> LoadingDialog:
+        """Set UI to processing state and display LoadingDialog."""
+        self._is_processing = True
+        self._modal_open = True
+        if hasattr(self, "_bridge") and hasattr(self._bridge, "set_modal_open"):
+            self._bridge.set_modal_open(True)
+        self.page().runJavaScript(
+            f"""
+            window.isProcessing = true;
+            if (window.notifyModalState) window.notifyModalState(true);
+            (function() {{
+                const cat = document.getElementById('tooltip-category');
+                const txt = document.getElementById('tooltip-text');
+                const tip = document.getElementById('tooltip');
+                if (cat) cat.textContent = 'Processing';
+                if (txt) txt.textContent = '{subtitle}';
+                if (tip) tip.classList.add('visible');
+            }})();
+            """
+        )
+        loading_dialog = LoadingDialog(
+            title="Processing... Please wait",
+            subtitle=subtitle,
+            parent=self,
+        )
+
+        def on_dialog_closed():
+            self._modal_open = False
+            if hasattr(self, "_bridge") and hasattr(self._bridge, "set_modal_open"):
+                self._bridge.set_modal_open(False)
+            self.page().runJavaScript("if (window.notifyModalState) window.notifyModalState(false);")
+
+        loading_dialog.finished.connect(on_dialog_closed)
+        loading_dialog.show()
+        return loading_dialog
+
+    def _handle_wheel_conversion(self, file_path: str, target_format: str) -> None:
+        """Handle bulletproof conversion of dropped files to target format (JPG, PNG, WEBP, HEIC, TIFF, AVIF, DOCX)."""
+        target_fmt = TARGET_DISPLAY_NAMES.get(target_format.upper(), target_format.upper())
+        try:
+            # 1. Shared Bulletproof Input Validation (Fail Fast)
+            is_valid, err_msg, category = validate_wheel_conversion_input(file_path, target_fmt)
+            if not is_valid:
+                self._show_format_error(err_msg)
+                return
+
+            abs_path = os.path.abspath(file_path)
+
+            if category == "image":
+                self._convert_image_safe(abs_path, target_fmt)
+            elif category == "document" and target_fmt == "DOCX":
+                self._convert_docx_async(abs_path)
+            else:
+                self._show_format_error(f"Unsupported conversion: {target_fmt}")
+        except Exception as e:
+            print(f"[QuickDrop ERROR] _handle_wheel_conversion exception for '{file_path}' -> {target_fmt}: {e}")
+            traceback.print_exc()
+            self._show_format_error(f"Failed to convert file: {str(e)}")
+
+    def _convert_image_safe(self, abs_path: str, target_format: str) -> None:
+        """Safely convert image file to target format with mode handling and error guards."""
+        target_fmt = TARGET_DISPLAY_NAMES.get(target_format.upper(), target_format.upper())
+        loading_dialog = None
+        try:
+            clean_ext = os.path.splitext(abs_path.lower())[1]
+
+            # Check pillow-heif requirement for converting FROM HEIC/AVIF
+            if clean_ext in (".heic", ".heif"):
+                try:
+                    import pillow_heif
+                    if hasattr(pillow_heif, "register_heif_opener"):
+                        pillow_heif.register_heif_opener()
+                except Exception:
+                    self._show_format_error("HEIC/AVIF support requires pillow-heif. Install it via: pip install pillow-heif")
+                    return
+            elif clean_ext == ".avif":
+                try:
+                    import pillow_avif
+                except Exception:
+                    pass
+                if "AVIF" not in Image.SAVE:
+                    self._show_format_error("HEIC/AVIF support requires pillow-heif. Install it via: pip install pillow-heif")
+                    return
+
+            # Check pillow-heif requirement for converting TO HEIC/AVIF
+            if target_fmt == "HEIC":
+                try:
+                    import pillow_heif
+                    if hasattr(pillow_heif, "register_heif_opener"):
+                        pillow_heif.register_heif_opener()
+                except Exception:
+                    pass
+                if "HEIF" not in Image.SAVE:
+                    self._show_format_error("HEIC/AVIF support requires pillow-heif. Install it via: pip install pillow-heif")
+                    return
+            elif target_fmt == "AVIF":
+                try:
+                    import pillow_avif
+                except Exception:
+                    pass
+                if "AVIF" not in Image.SAVE:
+                    self._show_format_error("HEIC/AVIF support requires pillow-heif. Install it via: pip install pillow-heif")
+                    return
+
+            # Verify image readability before opening dialog (Fail Fast)
+            try:
+                with Image.open(abs_path) as img:
+                    img.verify()
+                with Image.open(abs_path) as img:
+                    img.load()
+            except Exception as verify_err:
+                print(f"[QuickDrop ERROR] Corrupted/unreadable image ({abs_path}): {verify_err}")
+                self._show_format_error("Corrupted or unreadable image file.")
+                return
+
+            loading_dialog = self._set_format_processing_state(f"Converting to {target_fmt}...")
+
+            format_map = {
+                "JPG": ("JPEG", ".jpg"),
+                "PNG": ("PNG", ".png"),
+                "WEBP": ("WEBP", ".webp"),
+                "HEIC": ("HEIF", ".heic"),
+                "TIFF": ("TIFF", ".tiff"),
+                "AVIF": ("AVIF", ".avif"),
+            }
+            pil_format, out_ext = format_map.get(target_fmt, ("JPEG", ".jpg"))
+
+            with Image.open(abs_path) as img:
+                img.load()
+
+                if target_fmt == "JPG":
+                    # Convert RGBA/P/LA/CMYK to RGB before saving as JPG, filling transparency with white
+                    if img.mode in ("RGBA", "LA"):
+                        rgba = img.convert("RGBA")
+                        bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                        bg.paste(rgba, mask=rgba.split()[-1])
+                        save_img = bg
+                    elif img.mode == "P":
+                        rgba = img.convert("RGBA")
+                        if "transparency" in img.info or (rgba.mode == "RGBA" and rgba.getextrema()[-1][0] < 255):
+                            bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                            bg.paste(rgba, mask=rgba.split()[-1])
+                            save_img = bg
+                        else:
+                            save_img = img.convert("RGB")
+                    elif img.mode != "RGB":
+                        save_img = img.convert("RGB")
+                    else:
+                        save_img = img.copy()
+                elif target_fmt in ("PNG", "TIFF"):
+                    if img.mode == "CMYK":
+                        save_img = img.convert("RGB")
+                    else:
+                        save_img = img.copy()
+                elif target_fmt in ("WEBP", "AVIF", "HEIC"):
+                    if img.mode == "CMYK":
+                        save_img = img.convert("RGB")
+                    elif img.mode == "P":
+                        save_img = img.convert("RGBA") if "transparency" in img.info else img.convert("RGB")
+                    else:
+                        save_img = img.copy()
+                else:
+                    save_img = img.copy()
+
+                output_path = get_unique_output_path(abs_path, out_ext)
+                save_kwargs = {}
+                if target_fmt in ("JPG", "WEBP"):
+                    save_kwargs["quality"] = 95
+
+                save_img.save(output_path, format=pil_format, **save_kwargs)
+
+            if not os.path.isfile(output_path) or os.path.getsize(output_path) == 0:
+                raise RuntimeError(f"Generated {target_fmt} file is missing or empty.")
+
+            if loading_dialog:
+                try:
+                    loading_dialog.close()
+                except Exception:
+                    pass
+            self._show_format_success(output_path)
+
+        except Exception as e:
+            print(f"[QuickDrop ERROR] Failed to convert image to {target_fmt} ({abs_path}): {e}")
+            traceback.print_exc()
+            if loading_dialog:
+                try:
+                    loading_dialog.close()
+                except Exception:
+                    pass
+            self._show_format_error("Corrupted or unreadable image file.")
+
+    def _convert_docx_async(self, abs_path: str) -> None:
+        """Asynchronously convert supported document to DOCX via LibreOffice and QProcess."""
+        lo_bin = shutil.which("libreoffice") or shutil.which("soffice")
+        if not lo_bin:
+            self._show_format_error(
+                "LibreOffice is required to convert files to DOCX. Install it via: sudo apt install libreoffice"
+            )
+            return
+
+        try:
+            temp_dir = tempfile.mkdtemp(prefix="quickdrop_docx_")
+            profile_dir = os.path.join(temp_dir, "profile")
+            os.makedirs(profile_dir, exist_ok=True)
+        except Exception as dir_err:
+            print(f"[QuickDrop ERROR] Failed to create temp directory for DOCX conversion: {dir_err}")
+            self._show_format_error("Failed to convert document. Make sure the file is not corrupted or password-protected.")
+            return
+
+        loading_dialog = self._set_format_processing_state("Converting document with LibreOffice...")
+
+        proc = QProcess(self)
+        proc_env = QtCore.QProcessEnvironment.systemEnvironment()
+        proc.setProcessEnvironment(proc_env)
+        proc_key = f"docx_doc_{abs_path}_{time.time()}"
+        self._active_docx_processes[proc_key] = proc
+
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.setInterval(60000)  # 60 seconds timeout guard
+
+        stderr_buf = bytearray()
+        is_handled = False
+
+        def cleanup():
+            timer.stop()
+            self._active_docx_processes.pop(proc_key, None)
+            if loading_dialog:
+                try:
+                    loading_dialog.close()
+                except Exception:
+                    pass
+            try:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+            except Exception:
+                pass
+
+        def on_timeout():
+            nonlocal is_handled
+            if is_handled:
+                return
+            is_handled = True
+            print(f"[QuickDrop WARNING] LibreOffice DOCX conversion timed out for '{abs_path}'")
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            cleanup()
+            self._show_format_error("Conversion timed out. The document may be corrupted or password-protected.")
+
+        def on_stderr():
+            try:
+                stderr_buf.extend(proc.readAllStandardError().data())
+            except Exception:
+                pass
+
+        def on_finished(exit_code: int, exit_status: QProcess.ExitStatus):
+            nonlocal is_handled
+            if is_handled:
+                return
+            is_handled = True
+
+            try:
+                generated_docs = []
+                if os.path.exists(temp_dir):
+                    for f in os.listdir(temp_dir):
+                        if f.lower().endswith(".docx"):
+                            generated_docs.append(os.path.join(temp_dir, f))
+
+                if exit_code == 0 and generated_docs:
+                    base_name = os.path.splitext(os.path.basename(abs_path))[0]
+                    expected_name = f"{base_name}.docx".lower()
+                    matching = [p for p in generated_docs if os.path.basename(p).lower() == expected_name]
+                    gen_doc = matching[0] if matching else generated_docs[0]
+
+                    final_output_path = get_unique_output_path(abs_path, ".docx")
+                    shutil.move(gen_doc, final_output_path)
+
+                    if os.path.isfile(final_output_path) and os.path.getsize(final_output_path) > 0:
+                        cleanup()
+                        self._show_format_success(final_output_path)
+                        return
+                    else:
+                        raise RuntimeError("Generated DOCX file is missing or empty.")
+                else:
+                    err_text = bytes(stderr_buf).decode("utf-8", errors="replace")
+                    print(f"[QuickDrop ERROR] Document conversion to DOCX failed (code {exit_code}): {err_text}")
+                    cleanup()
+                    self._show_format_error("Failed to convert document. Make sure the file is not corrupted or password-protected.")
+            except Exception as e:
+                print(f"[QuickDrop ERROR] Document conversion move/save error: {e}")
+                traceback.print_exc()
+                cleanup()
+                self._show_format_error("Failed to convert document. Make sure the file is not corrupted or password-protected.")
+
+        def on_error(process_error: QProcess.ProcessError):
+            nonlocal is_handled
+            if is_handled:
+                return
+            is_handled = True
+            print(f"[QuickDrop ERROR] LibreOffice DOCX QProcess error ({process_error}) for '{abs_path}'")
+            cleanup()
+            self._show_format_error("Failed to convert document. Make sure the file is not corrupted or password-protected.")
+
+        proc.readyReadStandardError.connect(on_stderr)
+        proc.finished.connect(on_finished)
+        proc.errorOccurred.connect(on_error)
+        timer.timeout.connect(on_timeout)
+
+        clean_ext = os.path.splitext(abs_path.lower())[1]
+        args = [
+            f"-env:UserInstallation=file://{profile_dir}",
+            "--headless",
+            "--norestore",
+        ]
+        if clean_ext == ".pdf":
+            args.append("--infilter=writer_pdf_import")
+        args.extend([
+            "--convert-to",
+            "docx",
+            "--outdir",
+            temp_dir,
+            abs_path,
+        ])
+
+        print(f"[QuickDrop] Starting DOCX conversion QProcess: {lo_bin} {' '.join(args)}")
+        timer.start()
+        try:
+            proc.start(lo_bin, args)
+        except Exception as start_err:
+            print(f"[QuickDrop ERROR] Failed to start QProcess for LibreOffice DOCX: {start_err}")
+            cleanup()
+            self._show_format_error("Failed to convert document. Make sure the file is not corrupted or password-protected.")
+
     def _start_ocr(self, file_paths: list[str]) -> None:
         """Asynchronously extract text using EasyOCR in a background QThread."""
         self._is_processing = True
@@ -13168,9 +13720,21 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
         if hasattr(self, "_bridge") and hasattr(self._bridge, "cleanup_pdf_processes"):
             self._bridge.cleanup_pdf_processes()
 
+    def cleanup_docx_processes(self) -> None:
+        """Kills active DOCX conversion QProcesses."""
+        for path, proc in list(self._active_docx_processes.items()):
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        self._active_docx_processes.clear()
+        if hasattr(self, "_bridge") and hasattr(self._bridge, "cleanup_docx_processes"):
+            self._bridge.cleanup_docx_processes()
+
     def close_app(self) -> None:
         """Gracefully close and exit the application."""
         self.cleanup_pdf_processes()
+        self.cleanup_docx_processes()
         self._bridge.close_app()
 
     def trigger_action(self, action_name: str) -> None:
