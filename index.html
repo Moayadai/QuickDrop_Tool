@@ -1332,6 +1332,316 @@
       color: #666666;
     }
 
+    /* ── Metadata Modal (Frosted Glass Inspector for Images & Videos) ── */
+    .metadata-modal {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 440px;
+      max-height: 520px;
+      overflow-y: auto;
+      background: rgba(247, 247, 247, 0.96);
+      backdrop-filter: blur(24px) saturate(180%);
+      -webkit-backdrop-filter: blur(24px) saturate(180%);
+      border: 1px solid rgba(0, 0, 0, 0.12);
+      border-radius: 16px;
+      padding: 16px 18px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.22);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      z-index: 1000;
+      color: #222222;
+      display: none;
+      box-sizing: border-box;
+      user-select: text;
+      -webkit-font-smoothing: antialiased;
+    }
+    .metadata-modal::-webkit-scrollbar {
+      width: 4px;
+    }
+    .metadata-modal::-webkit-scrollbar-thumb {
+      background: rgba(0, 0, 0, 0.18);
+      border-radius: 4px;
+    }
+    .metadata-modal.visible {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .metadata-modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0;
+      margin: 0;
+    }
+    .metadata-modal-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .metadata-modal-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: #1a1a1a;
+      letter-spacing: -0.2px;
+    }
+    .metadata-type-badge {
+      font-size: 11px;
+      font-weight: 600;
+      color: #0077cc;
+      background: rgba(0, 119, 204, 0.1);
+      border: 1px solid rgba(0, 119, 204, 0.22);
+      border-radius: 6px;
+      padding: 2px 7px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .metadata-modal-close {
+      background: transparent;
+      border: none;
+      color: rgba(0, 0, 0, 0.35);
+      font-size: 14px;
+      font-weight: bold;
+      cursor: pointer;
+      border-radius: 50%;
+      width: 24px;
+      height: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .metadata-modal-close:hover {
+      background: rgba(0, 0, 0, 0.08);
+      color: #222222;
+    }
+    .metadata-filename {
+      font-size: 12px;
+      font-weight: 500;
+      color: #777777;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: -2px;
+    }
+    .metadata-status-banner {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.3;
+    }
+    .metadata-status-banner.clean {
+      background: rgba(46, 125, 50, 0.08);
+      border: 1px solid rgba(46, 125, 50, 0.22);
+      color: #2e7d32;
+    }
+    .metadata-status-banner.warning {
+      background: rgba(230, 81, 0, 0.08);
+      border: 1px solid rgba(230, 81, 0, 0.22);
+      color: #d84315;
+    }
+    .metadata-status-icon {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+    }
+    .metadata-section {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-top: 2px;
+    }
+    .metadata-section-header {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      color: #555555;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .metadata-section-icon {
+      width: 13px;
+      height: 13px;
+      opacity: 0.7;
+    }
+    .metadata-basic-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px 12px;
+      background: rgba(0, 0, 0, 0.03);
+      border: 1px solid rgba(0, 0, 0, 0.07);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 11.5px;
+    }
+    .metadata-item {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+    }
+    .metadata-item-label {
+      font-size: 10px;
+      font-weight: 600;
+      color: #777777;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+    }
+    .metadata-item-value {
+      font-size: 12px;
+      font-weight: 500;
+      color: #1a1a1a;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .metadata-embedded-list {
+      max-height: 155px;
+      overflow-y: auto;
+      background: rgba(0, 0, 0, 0.03);
+      border: 1px solid rgba(0, 0, 0, 0.07);
+      border-radius: 8px;
+      padding: 6px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .metadata-embedded-list::-webkit-scrollbar {
+      width: 4px;
+    }
+    .metadata-embedded-list::-webkit-scrollbar-thumb {
+      background: rgba(0, 0, 0, 0.15);
+      border-radius: 4px;
+    }
+    .metadata-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      padding: 3px 0;
+      border-bottom: 1px solid rgba(0, 0, 0, 0.04);
+      font-size: 11.5px;
+    }
+    .metadata-row:last-child {
+      border-bottom: none;
+    }
+    .metadata-key {
+      font-weight: 600;
+      color: #555555;
+      max-width: 45%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .metadata-val {
+      font-weight: 500;
+      color: #1a1a1a;
+      text-align: right;
+      max-width: 53%;
+      word-break: break-word;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Mono", Menlo, Consolas, monospace;
+      font-size: 11px;
+    }
+    .metadata-empty-note {
+      font-size: 11.5px;
+      color: #666666;
+      font-style: italic;
+      text-align: center;
+      padding: 14px 6px;
+    }
+    .metadata-error-msg {
+      font-size: 11.5px;
+      color: #d32f2f;
+      background: rgba(211, 47, 47, 0.08);
+      border: 1px solid rgba(211, 47, 47, 0.2);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-weight: 500;
+    }
+    .metadata-btn-row {
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 10px;
+      margin-top: 4px;
+    }
+    .metadata-btn-cancel {
+      background: rgba(0, 0, 0, 0.06);
+      color: #444444;
+      border: none;
+      border-radius: 7px;
+      padding: 7px 16px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    .metadata-btn-cancel:hover {
+      background: rgba(0, 0, 0, 0.1);
+      color: #222222;
+    }
+    .metadata-btn-clean {
+      background: #e63946;
+      color: #ffffff;
+      border: none;
+      border-radius: 7px;
+      padding: 7px 18px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 2px 6px rgba(230, 57, 70, 0.25);
+      transition: background 0.15s ease, transform 0.1s ease;
+    }
+    .metadata-btn-clean:hover {
+      background: #d62839;
+    }
+    .metadata-btn-clean:active {
+      background: #ba182b;
+      transform: scale(0.98);
+    }
+    .metadata-btn-clean:disabled {
+      background: rgba(0, 0, 0, 0.08);
+      color: rgba(0, 0, 0, 0.28);
+      box-shadow: none;
+      cursor: not-allowed;
+    }
+    .metadata-loading-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(247, 247, 247, 0.94);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border-radius: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      z-index: 1050;
+    }
+    .metadata-spinner {
+      width: 28px;
+      height: 28px;
+      border: 3px solid rgba(230, 57, 70, 0.2);
+      border-top-color: #e63946;
+      border-radius: 50%;
+      animation: metadataSpin 0.75s linear infinite;
+    }
+    .metadata-loading-text {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #1a1a1a;
+    }
+    .metadata-loading-subtext {
+      font-size: 11px;
+      color: #666666;
+    }
+
     /* ── Mobile-Like Visual Video Studio (Simultaneous Trim & Crop) ── */
     .crop-modal {
       position: absolute;
@@ -2477,6 +2787,59 @@
         <div class="redact-spinner"></div>
         <div class="redact-loading-text">Applying Redaction...</div>
         <div class="redact-loading-subtext">Processing media with FFmpeg...</div>
+      </div>
+    </div>
+
+    <!-- Metadata Inspector & Cleaner Modal (Frosted Glass for Images & Videos) -->
+    <div id="metadataModal" class="metadata-modal">
+      <div class="metadata-modal-header">
+        <div class="metadata-modal-title-row">
+          <span class="metadata-modal-title">Metadata Inspector</span>
+          <span id="metadataTypeBadge" class="metadata-type-badge">Image</span>
+        </div>
+        <button class="metadata-modal-close" onclick="closeMetadataModal()" aria-label="Close">✕</button>
+      </div>
+
+      <div class="metadata-filename" id="metadataFilename" title="Inspected file">filename.png</div>
+
+      <!-- Status Banner (Clean vs Embedded Tags) -->
+      <div id="metadataStatusBanner" class="metadata-status-banner clean">
+        <svg class="metadata-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+        <span>Clean — No hidden EXIF or embedded metadata found</span>
+      </div>
+
+      <!-- Section 1: File & Media Info -->
+      <div class="metadata-section">
+        <div class="metadata-section-header">
+          <svg class="metadata-section-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+          <span>File & Media Info</span>
+        </div>
+        <div id="metadataBasicGrid" class="metadata-basic-grid"></div>
+      </div>
+
+      <!-- Section 2: Hidden / Embedded Metadata -->
+      <div class="metadata-section">
+        <div class="metadata-section-header">
+          <svg class="metadata-section-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+          <span>Hidden / Embedded Metadata</span>
+        </div>
+        <div id="metadataEmbeddedList" class="metadata-embedded-list"></div>
+      </div>
+
+      <!-- Error Message Element -->
+      <div id="metadataErrorMsg" class="metadata-error-msg" style="display: none;"></div>
+
+      <!-- Action Buttons -->
+      <div class="metadata-btn-row">
+        <button type="button" class="metadata-btn-cancel" onclick="closeMetadataModal()">Close</button>
+        <button type="button" class="metadata-btn-clean" id="metadataCleanBtn" onclick="cleanMetadata()">Clean Metadata</button>
+      </div>
+
+      <!-- Glass-morphism Loading Overlay -->
+      <div id="metadataLoadingOverlay" class="metadata-loading-overlay" style="display: none;">
+        <div class="metadata-spinner"></div>
+        <div class="metadata-loading-text" id="metadataLoadingText">Extracting Metadata...</div>
+        <div class="metadata-loading-subtext" id="metadataLoadingSubtext">Probing media streams and embedded tags...</div>
       </div>
     </div>
 
@@ -3750,6 +4113,226 @@
       }
     };
 
+    // ── Metadata Inspector & Cleaner Modal Handlers ──
+    window.METADATA_IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.tiff', '.tif'];
+    window.METADATA_VIDEO_EXTS = ['.mp4', '.mkv', '.mov', '.webm', '.avi'];
+
+    window.currentMetadataFile = null;
+    window.currentMetadataCategory = null;
+
+    function escapeMetadataHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    window.getMetadataCategory = function(filePath) {
+      if (!filePath || typeof filePath !== 'string') return 'unsupported';
+      const clean = filePath.split('?')[0].split('#')[0];
+      const dotIdx = clean.lastIndexOf('.');
+      if (dotIdx === -1) return 'unsupported';
+      const ext = clean.substring(dotIdx).toLowerCase();
+      if (window.METADATA_VIDEO_EXTS.includes(ext)) return 'video';
+      if (window.METADATA_IMAGE_EXTS.includes(ext)) return 'image';
+      return 'unsupported';
+    };
+
+    window.showMetadataError = function(msg) {
+      const errEl = document.getElementById('metadataErrorMsg');
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.style.display = 'block';
+      }
+    };
+
+    window.showMetadataLoading = function(title, subtext) {
+      const overlay = document.getElementById('metadataLoadingOverlay');
+      const titleEl = document.getElementById('metadataLoadingText');
+      const subEl = document.getElementById('metadataLoadingSubtext');
+      if (title && titleEl) titleEl.textContent = title;
+      if (subtext && subEl) subEl.textContent = subtext;
+      if (overlay) overlay.style.display = 'flex';
+    };
+
+    window.hideMetadataLoading = function() {
+      const overlay = document.getElementById('metadataLoadingOverlay');
+      if (overlay) overlay.style.display = 'none';
+    };
+
+    window.openMetadataModal = function(filePath, fileCategory, metadataData) {
+      window.notifyModalState(true);
+      const b = window.backend || (typeof backend !== 'undefined' ? backend : null);
+      if (b && typeof b.setModalOpen === 'function') {
+        b.setModalOpen(true);
+      }
+
+      window.currentMetadataFile = filePath || '';
+      const category = fileCategory || window.getMetadataCategory(window.currentMetadataFile);
+      window.currentMetadataCategory = category;
+
+      const modal = document.getElementById('metadataModal');
+      const filenameEl = document.getElementById('metadataFilename');
+      const badgeEl = document.getElementById('metadataTypeBadge');
+      const cleanBtn = document.getElementById('metadataCleanBtn');
+      const errEl = document.getElementById('metadataErrorMsg');
+
+      if (errEl) errEl.style.display = 'none';
+      if (filenameEl) {
+        const name = (filePath || '').split('/').pop().split('\\').pop();
+        filenameEl.textContent = name;
+        filenameEl.title = filePath || '';
+      }
+
+      if (badgeEl) {
+        badgeEl.textContent = category === 'video' ? 'VIDEO' : 'IMAGE';
+      }
+
+      if (category === 'unsupported') {
+        const errorText = 'Unsupported file type. Metadata only supports image and video files.';
+        window.showMetadataError(errorText);
+        if (cleanBtn) cleanBtn.disabled = true;
+        if (modal) {
+          modal.classList.add('visible');
+          window.notifyModalState(true);
+        }
+        return;
+      }
+
+      if (cleanBtn) cleanBtn.disabled = false;
+
+      if (metadataData) {
+        window.hideMetadataLoading();
+        window.setMetadataData(metadataData);
+      } else {
+        window.showMetadataLoading('Extracting Metadata...', 'Probing media streams and embedded tags...');
+      }
+
+      if (modal) {
+        modal.classList.add('visible');
+        window.notifyModalState(true);
+      }
+    };
+
+    window.closeMetadataModal = function() {
+      const modal = document.getElementById('metadataModal');
+      if (modal) {
+        modal.classList.remove('visible');
+      }
+      window.hideMetadataLoading();
+      window.notifyModalState(false);
+      const b = window.backend || (typeof backend !== 'undefined' ? backend : null);
+      if (b && typeof b.setModalOpen === 'function') {
+        b.setModalOpen(false);
+      }
+      window.currentMetadataFile = null;
+      window.currentMetadataCategory = null;
+    };
+
+    window.setMetadataData = function(data) {
+      window.hideMetadataLoading();
+      if (typeof data === 'string') {
+        try {
+          data = JSON.parse(data);
+        } catch (e) {
+          console.error('[QuickDrop] Failed to parse metadata JSON:', e);
+          return;
+        }
+      }
+      if (!data) return;
+
+      const basic = data.basic || {};
+      const embedded = data.embedded || {};
+      const hasEmbedded = Boolean(data.has_embedded);
+
+      // Status banner update
+      const banner = document.getElementById('metadataStatusBanner');
+      if (banner) {
+        if (hasEmbedded) {
+          banner.className = 'metadata-status-banner warning';
+          banner.innerHTML = `<svg class="metadata-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span>Contains Hidden / Embedded Metadata</span>`;
+        } else {
+          banner.className = 'metadata-status-banner clean';
+          banner.innerHTML = `<svg class="metadata-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg><span>Clean — No hidden EXIF or embedded metadata found</span>`;
+        }
+      }
+
+      // Populate File & Media Info
+      const basicGrid = document.getElementById('metadataBasicGrid');
+      if (basicGrid) {
+        let html = '';
+        for (const [k, v] of Object.entries(basic)) {
+          if (v !== undefined && v !== null && v !== '') {
+            html += `<div class="metadata-item"><span class="metadata-item-label">${escapeMetadataHtml(k)}</span><span class="metadata-item-value" title="${escapeMetadataHtml(String(v))}">${escapeMetadataHtml(String(v))}</span></div>`;
+          }
+        }
+        basicGrid.innerHTML = html;
+      }
+
+      // Populate Hidden / Embedded Metadata
+      const embeddedList = document.getElementById('metadataEmbeddedList');
+      if (embeddedList) {
+        const entries = Object.entries(embedded);
+        if (entries.length > 0) {
+          let html = '';
+          for (const [k, v] of entries) {
+            html += `<div class="metadata-row"><span class="metadata-key" title="${escapeMetadataHtml(k)}">${escapeMetadataHtml(k)}</span><span class="metadata-val" title="${escapeMetadataHtml(String(v))}">${escapeMetadataHtml(String(v))}</span></div>`;
+          }
+          embeddedList.innerHTML = html;
+        } else {
+          embeddedList.innerHTML = `<div class="metadata-empty-note">No hidden EXIF, camera parameters, or embedded tags detected.</div>`;
+        }
+      }
+    };
+
+    window.cleanMetadata = function() {
+      if (!window.currentMetadataFile) return;
+      window.showMetadataLoading('Cleaning Metadata...', 'Stripping all EXIF, XMP, ICC, and container tags...');
+      const b = window.backend || (typeof backend !== 'undefined' ? backend : null);
+      if (b && typeof b.clean_metadata === 'function') {
+        b.clean_metadata(window.currentMetadataFile);
+      } else {
+        document.title = 'quickdrop:clean_metadata:' + encodeURIComponent(window.currentMetadataFile) + ':' + Date.now();
+      }
+    };
+
+    window.handleCleanMetadataResponse = function(resp) {
+      window.hideMetadataLoading();
+      if (typeof resp === 'string') {
+        try {
+          resp = JSON.parse(resp);
+        } catch (e) {}
+      }
+      if (resp && resp.status === 'success') {
+        const fileName = resp.fileName || (resp.outputPath ? resp.outputPath.split('/').pop().split('\\').pop() : 'cleaned copy');
+        window.closeMetadataModal();
+        if (window.showToast) {
+          window.showToast(`Clean copy saved: ${fileName}`, 'success');
+        }
+      } else {
+        const msg = (resp && resp.message) ? resp.message : 'Failed to clean metadata.';
+        window.showMetadataError(msg);
+      }
+    };
+
+    window.handleMetadataError = function(payload) {
+      window.hideMetadataLoading();
+      let msg = 'Unsupported file type. Metadata only supports image and video files.';
+      if (typeof payload === 'string') {
+        try { payload = JSON.parse(payload); } catch (e) {}
+      }
+      if (payload && payload.message) {
+        msg = payload.message;
+      }
+      window.showMetadataError(msg);
+      if (window.showToast) {
+        window.showToast(msg, 'error');
+      }
+    };
+
     // ── Crop & Video Trimming Media Studio Handlers ──
     window.currentCropFile = null;
     window.currentCropCategory = null;
@@ -4686,6 +5269,11 @@
         redactModalEl.addEventListener('mousedown', (e) => { e.stopPropagation(); });
         redactModalEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
       }
+      const metadataModalEl = document.getElementById('metadataModal');
+      if (metadataModalEl) {
+        metadataModalEl.addEventListener('mousedown', (e) => { e.stopPropagation(); });
+        metadataModalEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+      }
       const redactCanvasEl = document.getElementById('redactCanvas');
       if (redactCanvasEl) {
         redactCanvasEl.addEventListener('mousedown', (e) => { e.stopPropagation(); });
@@ -5505,10 +6093,12 @@
         e.target.closest('#compressModal') ||
         e.target.closest('#watermarkModal') ||
         e.target.closest('#redactModal') ||
+        e.target.closest('#metadataModal') ||
         e.target.closest('.crop-modal') ||
         e.target.closest('.compress-modal') ||
         e.target.closest('.watermark-modal') ||
-        e.target.closest('.redact-modal')
+        e.target.closest('.redact-modal') ||
+        e.target.closest('.metadata-modal')
       ) {
         return;
       }
@@ -5527,7 +6117,9 @@
                             e.target.closest('.compress-modal') ||
                             e.target.closest('.watermark-modal') ||
                             e.target.closest('.redact-modal') ||
+                            e.target.closest('.metadata-modal') ||
                             e.target.closest('#redactModal') ||
+                            e.target.closest('#metadataModal') ||
                             e.target.closest('#redactCanvas') ||
                             e.target.closest('.redact-effect-btn') ||
                             e.target.closest('.redact-slider') ||

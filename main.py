@@ -2947,18 +2947,27 @@ class MetadataDialog(QDialog):
             return fallback_msg, False
 
     def _on_clean_metadata(self) -> None:
-        """Strip metadata and save image as [OriginalName]_cleaned.[ext] in the same directory."""
+        """Strip metadata and save image as [OriginalName]_clean_[counter].[ext] in the same directory."""
         try:
+            output_path = get_unique_clean_output_path(self.file_path, is_video=False)
             with Image.open(self.file_path) as img:
-                dir_name = os.path.dirname(os.path.abspath(self.file_path))
-                base_name, ext = os.path.splitext(os.path.basename(self.file_path))
-                output_path = os.path.join(dir_name, f"{base_name}_cleaned{ext}")
-
-                # Strip metadata by pasting into fresh image without exif parameter
                 clean_img = Image.new(img.mode, img.size)
+                if img.mode == "P" and img.palette:
+                    clean_img.putpalette(img.palette)
                 clean_img.paste(img)
-                if ext.lower() in (".jpg", ".jpeg"):
+                ext = os.path.splitext(output_path)[1].lower()
+                if ext in (".jpg", ".jpeg"):
                     clean_img.save(output_path, "JPEG", quality=95)
+                elif ext == ".png":
+                    clean_img.save(output_path, "PNG")
+                elif ext == ".webp":
+                    clean_img.save(output_path, "WEBP", quality=95)
+                elif ext == ".bmp":
+                    clean_img.save(output_path, "BMP")
+                elif ext in (".tiff", ".tif"):
+                    clean_img.save(output_path, "TIFF")
+                elif ext == ".gif":
+                    clean_img.save(output_path, "GIF")
                 else:
                     clean_img.save(output_path)
 
@@ -4307,6 +4316,36 @@ def get_unique_redact_output_path(input_path: str, is_video: bool = False) -> st
     while os.path.exists(candidate):
         counter += 1
         candidate = os.path.join(dir_name, f"{base_name}_redacted_{counter}{target_ext}")
+    return candidate
+
+
+METADATA_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tiff", ".tif"}
+METADATA_VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".webm", ".avi"}
+
+
+def detect_metadata_type(path: str) -> str:
+    """Returns 'image', 'video', or 'unsupported' based on file extension."""
+    if not path:
+        return "unsupported"
+    clean = path.split("?")[0].split("#")[0]
+    _, ext = os.path.splitext(clean.lower())
+    if ext in METADATA_IMAGE_EXTS:
+        return "image"
+    if ext in METADATA_VIDEO_EXTS:
+        return "video"
+    return "unsupported"
+
+
+def get_unique_clean_output_path(input_path: str, is_video: bool = False) -> str:
+    """Generates a non-conflicting output filename like photo_clean_1.png or video_clean_1.mp4."""
+    dir_name = os.path.dirname(os.path.abspath(input_path))
+    base_name, ext = os.path.splitext(os.path.basename(input_path))
+    target_ext = ".mp4" if is_video else (ext if ext else ".png")
+    counter = 1
+    candidate = os.path.join(dir_name, f"{base_name}_clean_{counter}{target_ext}")
+    while os.path.exists(candidate):
+        counter += 1
+        candidate = os.path.join(dir_name, f"{base_name}_clean_{counter}{target_ext}")
     return candidate
 
 
@@ -8993,12 +9032,14 @@ class QuickDropBridge(QObject):
         self._active_redact_processes: dict[str, QProcess] = {}
         self._redact_preview_thumbs: dict[str, str] = {}
         self._active_redact_thumb_processes: dict[str, QProcess] = {}
+        self._active_metadata_processes: dict[str, QProcess] = {}
         import atexit
         atexit.register(self.cleanup_preview_proxy)
         atexit.register(self.cleanup_watermark_processes)
         atexit.register(self.cleanup_watermark_preview)
         atexit.register(self.cleanup_redact_processes)
         atexit.register(self.cleanup_redact_preview)
+        atexit.register(self.cleanup_metadata_processes)
 
     @QtCore.pyqtSlot(bool)
     def setModalOpen(self, open_state: bool) -> None:
@@ -10433,6 +10474,565 @@ class QuickDropBridge(QObject):
             )
             self.extract_video_redact_preview(abs_path)
 
+    def cleanup_metadata_processes(self) -> None:
+        """Kills any active metadata probing or stripping processes."""
+        for proc in list(self._active_metadata_processes.values()):
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        self._active_metadata_processes.clear()
+
+    @staticmethod
+    def _format_metadata_file_size(size_bytes: int) -> str:
+        """Formats file size into human-readable B, KB, MB, or GB."""
+        if size_bytes < 1024:
+            return f"{size_bytes} B"
+        elif size_bytes < 1024 * 1024:
+            return f"{size_bytes / 1024:.1f} KB"
+        elif size_bytes < 1024 * 1024 * 1024:
+            return f"{size_bytes / (1024 * 1024):.2f} MB"
+        else:
+            return f"{size_bytes / (1024 * 1024 * 1024):.2f} GB"
+
+    def _extract_image_metadata_dict(self, file_path: str) -> dict:
+        """Extracts complete basic info and embedded metadata from an image."""
+        if not os.path.isfile(file_path):
+            return {
+                "basic": {"File Name": os.path.basename(file_path), "Status": "File not found"},
+                "embedded": {},
+                "has_embedded": False,
+            }
+
+        file_size = os.path.getsize(file_path)
+        c_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getctime(file_path)))
+        m_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(file_path)))
+
+        try:
+            with Image.open(file_path) as img:
+                fmt = img.format or os.path.splitext(file_path)[1].lstrip(".").upper()
+                w, h = img.size
+                mode = img.mode
+                mode_desc = {
+                    "1": "1-bit Black & White (1)",
+                    "L": "8-bit Grayscale (L)",
+                    "P": "8-bit Indexed Color (P)",
+                    "RGB": "24-bit True Color (RGB)",
+                    "RGBA": "32-bit Color + Alpha (RGBA)",
+                    "CMYK": "Color Separation (CMYK)",
+                    "YCbCr": "Color Video (YCbCr)",
+                    "LAB": "CIE L*a*b* (LAB)",
+                    "HSV": "Hue, Saturation, Value (HSV)",
+                }.get(mode, mode)
+
+                dpi = img.info.get("dpi")
+                if dpi and isinstance(dpi, tuple) and len(dpi) >= 2:
+                    dpi_str = f"{round(dpi[0])} × {round(dpi[1])} DPI"
+                else:
+                    dpi_str = "Not specified"
+
+                basic = {
+                    "File Name": os.path.basename(file_path),
+                    "Format": fmt,
+                    "Resolution": f"{w} × {h}",
+                    "File Size": self._format_metadata_file_size(file_size),
+                    "Color Mode": mode_desc,
+                    "DPI": dpi_str,
+                    "Created": c_time,
+                    "Modified": m_time,
+                }
+
+                embedded: dict[str, str] = {}
+
+                # 1. EXIF metadata
+                try:
+                    exif = img.getexif()
+                    if exif:
+                        for tag_id, value in exif.items():
+                            tag_name = TAGS.get(tag_id, str(tag_id))
+
+                            # Handle GPS IFD
+                            if tag_id == 0x8825:
+                                try:
+                                    gps_ifd = exif.get_ifd(0x8825)
+                                    for gps_id, gps_val in gps_ifd.items():
+                                        gps_name = GPSTAGS.get(gps_id, str(gps_id))
+                                        if isinstance(gps_val, bytes):
+                                            try:
+                                                gps_val_str = gps_val.decode("utf-8", errors="replace").strip("\x00")
+                                            except Exception:
+                                                gps_val_str = f"<{len(gps_val)} bytes>"
+                                        else:
+                                            gps_val_str = str(gps_val)
+                                        embedded[f"GPS {gps_name}"] = gps_val_str
+                                except Exception:
+                                    pass
+                                continue
+
+                            # Handle Exif SubIFD
+                            elif tag_id == 0x8769:
+                                try:
+                                    sub_ifd = exif.get_ifd(0x8769)
+                                    for sub_id, sub_val in sub_ifd.items():
+                                        sub_name = TAGS.get(sub_id, str(sub_id))
+                                        if isinstance(sub_val, bytes):
+                                            try:
+                                                sub_val_str = sub_val.decode("utf-8", errors="replace").strip("\x00")
+                                            except Exception:
+                                                sub_val_str = f"<{len(sub_val)} bytes>"
+                                        else:
+                                            sub_val_str = str(sub_val)
+                                        embedded[sub_name] = sub_val_str
+                                except Exception:
+                                    pass
+                                continue
+
+                            # Standard EXIF tag
+                            if isinstance(value, bytes):
+                                try:
+                                    val_str = value.decode("utf-8", errors="replace").strip("\x00")
+                                except Exception:
+                                    val_str = f"<{len(value)} bytes>"
+                            else:
+                                val_str = str(value)
+                            embedded[tag_name] = val_str
+                except Exception as e:
+                    print(f"[QuickDrop] Error reading image EXIF: {e}")
+
+                # 2. Non-EXIF image info (PNG chunks, comments, ICC, AI prompts)
+                try:
+                    skip_keys = {
+                        "dpi", "exif", "photoshop", "icc_profile",
+                        "jfif", "jfif_version", "jfif_unit", "jfif_density"
+                    }
+                    if "icc_profile" in img.info:
+                        embedded["ICC Profile"] = "Present (Embedded color profile)"
+                    if "photoshop" in img.info:
+                        embedded["Photoshop Metadata"] = "Present"
+                    if "XML:com.adobe.xmp" in img.info or "xmp" in img.info:
+                        embedded["XMP Metadata"] = "Present"
+
+                    for k, v in img.info.items():
+                        if k in skip_keys:
+                            continue
+                        k_clean = str(k).replace("_", " ").title()
+                        if k.lower() == "parameters":
+                            k_clean = "AI Prompt / Generation Params"
+                        elif k.lower() == "comment":
+                            k_clean = "Comment"
+                        elif k.lower() == "software":
+                            k_clean = "Software"
+
+                        if isinstance(v, (str, int, float, bool)):
+                            embedded[k_clean] = str(v)
+                        elif isinstance(v, bytes):
+                            try:
+                                str_v = v.decode("utf-8", errors="replace").strip("\x00")
+                                if str_v and any(c.isalnum() for c in str_v):
+                                    embedded[k_clean] = str_v
+                                else:
+                                    embedded[k_clean] = f"<{len(v)} bytes>"
+                            except Exception:
+                                pass
+                except Exception as e:
+                    print(f"[QuickDrop] Error reading image info chunks: {e}")
+
+                return {
+                    "basic": basic,
+                    "embedded": embedded,
+                    "has_embedded": bool(len(embedded) > 0),
+                }
+        except Exception as exc:
+            print(f"[QuickDrop ERROR] Failed to extract image metadata: {exc}")
+            return {
+                "basic": {
+                    "File Name": os.path.basename(file_path),
+                    "File Size": self._format_metadata_file_size(file_size),
+                    "Created": c_time,
+                    "Modified": m_time,
+                },
+                "embedded": {},
+                "has_embedded": False,
+            }
+
+    @QtCore.pyqtSlot(str)
+    def extract_image_metadata(self, file_path: str) -> str:
+        """Extracts image metadata and returns JSON string."""
+        if file_path.startswith("file://") or file_path.startswith("file:"):
+            local_p = QUrl(file_path).toLocalFile()
+            if local_p:
+                file_path = local_p
+        file_path = os.path.abspath(file_path)
+        meta = self._extract_image_metadata_dict(file_path)
+        meta_json = json.dumps(meta, ensure_ascii=False)
+        self.window.page().runJavaScript(
+            f"if (window.setMetadataData) window.setMetadataData({meta_json});"
+        )
+        return meta_json
+
+    def _parse_ffprobe_metadata(self, file_path: str, data: dict) -> dict:
+        """Parses ffprobe JSON output into clean basic info and embedded tags."""
+        fmt = data.get("format", {})
+        streams = data.get("streams", [])
+        v_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
+        a_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
+
+        file_size = int(fmt.get("size") or (os.path.getsize(file_path) if os.path.exists(file_path) else 0))
+        c_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getctime(file_path))) if os.path.exists(file_path) else "Unknown"
+        m_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(file_path))) if os.path.exists(file_path) else "Unknown"
+
+        # Format display name
+        fmt_name = fmt.get("format_name", "").upper()
+        if "MP4" in fmt_name or "MOV" in fmt_name:
+            fmt_display = "MP4 / QuickTime (MOV)"
+        elif "MATROSKA" in fmt_name or "MKV" in fmt_name:
+            fmt_display = "Matroska (MKV)"
+        elif "WEBM" in fmt_name:
+            fmt_display = "WebM"
+        elif "AVI" in fmt_name:
+            fmt_display = "AVI"
+        elif fmt_name:
+            fmt_display = fmt_name.split(",")[0].strip()
+        else:
+            fmt_display = os.path.splitext(file_path)[1].lstrip(".").upper()
+
+        # Resolution
+        if v_stream and v_stream.get("width") and v_stream.get("height"):
+            res_str = f"{v_stream.get('width')} × {v_stream.get('height')}"
+        else:
+            res_str = "Unknown"
+
+        # Duration
+        dur_raw = fmt.get("duration") or (v_stream.get("duration") if v_stream else None)
+        dur_str = "Unknown"
+        if dur_raw:
+            try:
+                dur_sec = float(dur_raw)
+                mins = int(dur_sec // 60)
+                secs = int(dur_sec % 60)
+                dur_str = f"{mins:02d}:{secs:02d} ({dur_sec:.1f}s)"
+            except Exception:
+                pass
+
+        # Codecs
+        v_codec = v_stream.get("codec_name", "").upper() if v_stream else "None"
+        a_codec = a_stream.get("codec_name", "").upper() if a_stream else "None (No audio)"
+
+        # Frame rate
+        fps_str = "Unknown"
+        if v_stream:
+            r_fps = v_stream.get("r_frame_rate", "") or v_stream.get("avg_frame_rate", "")
+            if "/" in r_fps:
+                try:
+                    num, den = map(float, r_fps.split("/"))
+                    if den > 0:
+                        fps_val = num / den
+                        fps_str = f"{fps_val:.2f}".rstrip("0").rstrip(".") + " fps"
+                except Exception:
+                    pass
+
+        # Bitrate
+        br_raw = fmt.get("bit_rate") or (v_stream.get("bit_rate") if v_stream else None)
+        bitrate_str = "Unknown"
+        if br_raw:
+            try:
+                br_kbps = int(br_raw) / 1000
+                bitrate_str = f"{br_kbps:.0f} kbps"
+            except Exception:
+                pass
+
+        basic = {
+            "File Name": os.path.basename(file_path),
+            "Format": fmt_display,
+            "Resolution": res_str,
+            "Duration": dur_str,
+            "Video Codec": v_codec,
+            "Audio Codec": a_codec,
+            "Frame Rate": fps_str,
+            "Bitrate": bitrate_str,
+            "File Size": self._format_metadata_file_size(file_size),
+            "Created": c_time,
+            "Modified": m_time,
+        }
+
+        embedded: dict[str, str] = {}
+        boring_tags = {
+            "major_brand", "minor_version", "compatible_brands",
+            "vendor_id", "handler_name", "language"
+        }
+
+        # Format level tags (Title, Artist, Encoder, Creation Time, Location)
+        fmt_tags = fmt.get("tags", {})
+        for k, v in fmt_tags.items():
+            if k.lower() not in boring_tags:
+                k_clean = k.replace("_", " ").title()
+                if k.lower() == "creation_time":
+                    k_clean = "Creation Time"
+                elif k.lower() in ("location", "location-eng"):
+                    k_clean = "GPS Location"
+                embedded[k_clean] = str(v)
+
+        # Stream level tags
+        for s in streams:
+            s_type = s.get("codec_type", "").capitalize()
+            for k, v in s.get("tags", {}).items():
+                if k.lower() not in boring_tags:
+                    k_clean = f"{s_type} {k.replace('_', ' ').title()}"
+                    if k_clean not in embedded:
+                        embedded[k_clean] = str(v)
+
+        return {
+            "basic": basic,
+            "embedded": embedded,
+            "has_embedded": bool(len(embedded) > 0),
+        }
+
+    @QtCore.pyqtSlot(str)
+    def extract_video_metadata(self, file_path: str) -> None:
+        """Extracts complete video format & stream metadata asynchronously via ffprobe using QProcess."""
+        if file_path.startswith("file://") or file_path.startswith("file:"):
+            local_p = QUrl(file_path).toLocalFile()
+            if local_p:
+                file_path = local_p
+        file_path = os.path.abspath(file_path)
+
+        if not os.path.exists(file_path):
+            err_msg = f"Video file not found: {os.path.basename(file_path)}"
+            self.window.page().runJavaScript(
+                f"if (window.showMetadataError) window.showMetadataError({json.dumps(err_msg)});"
+            )
+            return
+
+        # Kill any active process for this file
+        existing_proc = self._active_metadata_processes.get(file_path)
+        if existing_proc:
+            try:
+                existing_proc.kill()
+            except Exception:
+                pass
+            self._active_metadata_processes.pop(file_path, None)
+
+        proc = QProcess(self.window if isinstance(self.window, QObject) else None)
+        self._active_metadata_processes[file_path] = proc
+        stdout_buf = bytearray()
+
+        def on_ready_stdout():
+            stdout_buf.extend(proc.readAllStandardOutput().data())
+
+        def on_finished(exit_code: int, exit_status: QProcess.ExitStatus):
+            self._active_metadata_processes.pop(file_path, None)
+            if exit_code != 0:
+                err_text = bytes(proc.readAllStandardError()).decode("utf-8", errors="replace")
+                err_msg = f"Failed to probe video metadata (code {exit_code}): {err_text[:200]}"
+                self.window.page().runJavaScript(
+                    f"if (window.showMetadataError) window.showMetadataError({json.dumps(err_msg)});"
+                )
+                return
+
+            try:
+                raw_json = bytes(stdout_buf).decode("utf-8", errors="replace")
+                data = json.loads(raw_json)
+                parsed = self._parse_ffprobe_metadata(file_path, data)
+                parsed_json = json.dumps(parsed, ensure_ascii=False)
+                self.window.page().runJavaScript(
+                    f"if (window.setMetadataData) window.setMetadataData({parsed_json});"
+                )
+            except Exception as e:
+                print(f"[QuickDrop ERROR] Error parsing ffprobe JSON: {e}")
+                err_msg = f"Error parsing video metadata: {str(e)}"
+                self.window.page().runJavaScript(
+                    f"if (window.showMetadataError) window.showMetadataError({json.dumps(err_msg)});"
+                )
+
+        def on_error(err: QProcess.ProcessError):
+            self._active_metadata_processes.pop(file_path, None)
+            err_msg = "Error executing ffprobe process."
+            self.window.page().runJavaScript(
+                f"if (window.showMetadataError) window.showMetadataError({json.dumps(err_msg)});"
+            )
+
+        proc.readyReadStandardOutput.connect(on_ready_stdout)
+        proc.finished.connect(on_finished)
+        proc.errorOccurred.connect(on_error)
+
+        args = ["-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", file_path]
+        proc.start("ffprobe", args)
+
+    @QtCore.pyqtSlot(str)
+    def clean_metadata(self, file_path: str) -> str:
+        """Strips all metadata from image or video file."""
+        if file_path.startswith("file://") or file_path.startswith("file:"):
+            local_p = QUrl(file_path).toLocalFile()
+            if local_p:
+                file_path = local_p
+        file_path = os.path.abspath(file_path)
+
+        m_type = detect_metadata_type(file_path)
+        if m_type == "unsupported":
+            resp = {
+                "status": "error",
+                "message": "Unsupported file type. Metadata only supports image and video files."
+            }
+            resp_json = json.dumps(resp, ensure_ascii=False)
+            self.window.page().runJavaScript(
+                f"if (window.handleCleanMetadataResponse) window.handleCleanMetadataResponse({resp_json});"
+            )
+            return resp_json
+
+        if not os.path.exists(file_path):
+            resp = {"status": "error", "message": f"File not found: {os.path.basename(file_path)}"}
+            resp_json = json.dumps(resp, ensure_ascii=False)
+            self.window.page().runJavaScript(
+                f"if (window.handleCleanMetadataResponse) window.handleCleanMetadataResponse({resp_json});"
+            )
+            return resp_json
+
+        # ── Process Image with Pillow ──
+        if m_type == "image":
+            try:
+                output_path = get_unique_clean_output_path(file_path, is_video=False)
+                with Image.open(file_path) as img:
+                    clean_img = Image.new(img.mode, img.size)
+                    if img.mode == "P" and img.palette:
+                        clean_img.putpalette(img.palette)
+                    clean_img.paste(img)
+
+                    ext_lower = os.path.splitext(output_path)[1].lower()
+                    if ext_lower in (".jpg", ".jpeg"):
+                        clean_img.save(output_path, "JPEG", quality=95)
+                    elif ext_lower == ".png":
+                        clean_img.save(output_path, "PNG")
+                    elif ext_lower == ".webp":
+                        clean_img.save(output_path, "WEBP", quality=95)
+                    elif ext_lower == ".bmp":
+                        clean_img.save(output_path, "BMP")
+                    elif ext_lower in (".tiff", ".tif"):
+                        clean_img.save(output_path, "TIFF")
+                    elif ext_lower == ".gif":
+                        clean_img.save(output_path, "GIF")
+                    else:
+                        clean_img.save(output_path)
+
+                print(f"[QuickDrop] Cleaned image metadata: '{file_path}' -> '{output_path}'")
+                resp = {
+                    "status": "success",
+                    "outputPath": output_path,
+                    "fileName": os.path.basename(output_path),
+                }
+                resp_json = json.dumps(resp, ensure_ascii=False)
+                self.window.page().runJavaScript(
+                    f"if (window.handleCleanMetadataResponse) window.handleCleanMetadataResponse({resp_json});"
+                )
+                return resp_json
+            except Exception as e:
+                print(f"[QuickDrop ERROR] Failed to clean image metadata: {e}")
+                resp = {"status": "error", "message": f"Failed to clean image metadata: {str(e)}"}
+                resp_json = json.dumps(resp, ensure_ascii=False)
+                self.window.page().runJavaScript(
+                    f"if (window.handleCleanMetadataResponse) window.handleCleanMetadataResponse({resp_json});"
+                )
+                return resp_json
+
+        # ── Process Video with FFmpeg via QProcess ──
+        try:
+            output_path = get_unique_clean_output_path(file_path, is_video=True)
+            proc_key = f"clean_{file_path}"
+
+            existing = self._active_metadata_processes.get(proc_key)
+            if existing:
+                try:
+                    existing.kill()
+                except Exception:
+                    pass
+                self._active_metadata_processes.pop(proc_key, None)
+
+            proc = QProcess(self.window if isinstance(self.window, QObject) else None)
+            self._active_metadata_processes[proc_key] = proc
+            stderr_buf = bytearray()
+
+            def on_clean_stderr():
+                stderr_buf.extend(proc.readAllStandardError().data())
+
+            def on_clean_finished(exit_code: int, exit_status: QProcess.ExitStatus):
+                self._active_metadata_processes.pop(proc_key, None)
+                if exit_code == 0 and os.path.exists(output_path):
+                    print(f"[QuickDrop] Cleaned video metadata: '{file_path}' -> '{output_path}'")
+                    resp = {
+                        "status": "success",
+                        "outputPath": output_path,
+                        "fileName": os.path.basename(output_path),
+                    }
+                else:
+                    err_text = bytes(stderr_buf).decode("utf-8", errors="replace")
+                    print(f"[QuickDrop ERROR] Video clean failed (code {exit_code}): {err_text}")
+                    resp = {
+                        "status": "error",
+                        "message": f"Failed to clean video metadata (code {exit_code}): {err_text[:200]}"
+                    }
+                resp_json = json.dumps(resp, ensure_ascii=False)
+                self.window.page().runJavaScript(
+                    f"if (window.handleCleanMetadataResponse) window.handleCleanMetadataResponse({resp_json});"
+                )
+
+            def on_clean_error(err: QProcess.ProcessError):
+                self._active_metadata_processes.pop(proc_key, None)
+                resp = {"status": "error", "message": "FFmpeg process error while cleaning video metadata."}
+                resp_json = json.dumps(resp, ensure_ascii=False)
+                self.window.page().runJavaScript(
+                    f"if (window.handleCleanMetadataResponse) window.handleCleanMetadataResponse({resp_json});"
+                )
+
+            proc.readyReadStandardError.connect(on_clean_stderr)
+            proc.finished.connect(on_clean_finished)
+            proc.errorOccurred.connect(on_clean_error)
+
+            # ["-y", "-i", input_path, "-map_metadata", "-1", "-c", "copy", output_clean_path]
+            args = ["-y", "-i", file_path, "-map_metadata", "-1", "-c", "copy", output_path]
+            proc.start("ffmpeg", args)
+            return json.dumps({"status": "processing"})
+        except Exception as e:
+            print(f"[QuickDrop ERROR] Video metadata clean setup error: {e}")
+            resp = {"status": "error", "message": f"Video clean setup error: {str(e)}"}
+            resp_json = json.dumps(resp, ensure_ascii=False)
+            self.window.page().runJavaScript(
+                f"if (window.handleCleanMetadataResponse) window.handleCleanMetadataResponse({resp_json});"
+            )
+            return resp_json
+
+    @QtCore.pyqtSlot(str)
+    def open_metadata_dialog(self, file_path: str) -> None:
+        """Opens Metadata modal for given file from WebChannel."""
+        if file_path.startswith("file://") or file_path.startswith("file:"):
+            local_p = QUrl(file_path).toLocalFile()
+            if local_p:
+                file_path = local_p
+        m_type = detect_metadata_type(file_path)
+        if m_type == "unsupported":
+            resp = {
+                "status": "error",
+                "message": "Unsupported file type. Metadata only supports image and video files."
+            }
+            resp_json = json.dumps(resp, ensure_ascii=False)
+            self.window.page().runJavaScript(
+                f"if (window.handleMetadataError) window.handleMetadataError({resp_json}); else if (window.showToast) window.showToast({resp_json}.message, 'error');"
+            )
+            return
+
+        abs_path = os.path.abspath(file_path)
+        path_json = json.dumps(abs_path)
+        type_json = json.dumps(m_type)
+        if m_type == "image":
+            meta = self._extract_image_metadata_dict(abs_path)
+            meta_json = json.dumps(meta, ensure_ascii=False)
+            self.window.page().runJavaScript(
+                f"if (window.openMetadataModal) window.openMetadataModal({path_json}, {type_json}, {meta_json});"
+            )
+        else:
+            self.window.page().runJavaScript(
+                f"if (window.openMetadataModal) window.openMetadataModal({path_json}, {type_json}, null);"
+            )
+            self.extract_video_metadata(abs_path)
+
     @QtCore.pyqtSlot(str)
     def open_crop_dialog(self, file_path: str) -> None:
         """Opens CropDialog for given file from WebChannel."""
@@ -10788,14 +11388,30 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
                     )
         elif act_upper == "METADATA":
             for path in file_paths:
-                dialog = MetadataDialog(path, self)
-                dialog.show()
-                self._dialogs.append(dialog)
-                dialog.finished.connect(
-                    lambda _, d=dialog: self._dialogs.remove(d)
-                    if d in self._dialogs
-                    else None
-                )
+                m_type = detect_metadata_type(path)
+                if m_type == "unsupported":
+                    err_msg = "Unsupported file type. Metadata only supports image and video files."
+                    print(f"[QuickDrop] {err_msg} ({path})")
+                    err_payload = json.dumps({"status": "error", "message": err_msg}, ensure_ascii=False)
+                    self.page().runJavaScript(
+                        f"if (window.handleMetadataError) window.handleMetadataError({err_payload}); "
+                        f"else if (window.showToast) window.showToast({json.dumps(err_msg)}, 'error');"
+                    )
+                    continue
+                abs_path = os.path.abspath(path)
+                path_json = json.dumps(abs_path)
+                type_json = json.dumps(m_type)
+                if m_type == "image":
+                    meta = self._bridge._extract_image_metadata_dict(abs_path)
+                    meta_json = json.dumps(meta, ensure_ascii=False)
+                    self.page().runJavaScript(
+                        f"if (window.openMetadataModal) window.openMetadataModal({path_json}, {type_json}, {meta_json});"
+                    )
+                else:  # video
+                    self.page().runJavaScript(
+                        f"if (window.openMetadataModal) window.openMetadataModal({path_json}, {type_json}, null);"
+                    )
+                    self._bridge.extract_video_metadata(abs_path)
         elif act_upper == "COLOR":
             for path in file_paths:
                 dialog = ColorDialog(path, self)
@@ -10997,14 +11613,14 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
                 "Videos (*.mp4 *.mov *.avi *.mkv *.webm *.flv *.wmv *.m4v *.ts *.3gp);;"
                 "All Files (*.*);;All Files (*)"
             )
-        elif act_upper in ("WATERMARK", "REDACT"):
+        elif act_upper in ("WATERMARK", "REDACT", "METADATA"):
             file_filter = (
-                "Images & Videos (*.png *.jpg *.jpeg *.webp *.bmp *.mp4 *.mkv *.mov *.webm *.avi);;"
-                "Images (*.png *.jpg *.jpeg *.webp *.bmp);;"
+                "Images & Videos (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tiff *.tif *.mp4 *.mkv *.mov *.webm *.avi);;"
+                "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tiff *.tif);;"
                 "Videos (*.mp4 *.mkv *.mov *.webm *.avi);;"
                 "All Files (*.*);;All Files (*)"
             )
-        elif act_upper in ("EDIT", "ANNOTATE", "METADATA", "COLOR", "OCR", "AI DETECT", "AI_DETECT"):
+        elif act_upper in ("EDIT", "ANNOTATE", "COLOR", "OCR", "AI DETECT", "AI_DETECT"):
             file_filter = (
                 "Images (*.png *.jpg *.jpeg *.webp *.bmp *.tiff *.tif *.heic *.avif);;All Files (*.*);;All Files (*)"
             )
@@ -11487,6 +12103,24 @@ class TransparentWebDropZone(ZoomLockedWebEngineView):
                     self._bridge.extract_video_redact_preview(target_file)
                 except Exception as e:
                     print(f"[QuickDrop] Error parsing quickdrop:extract_video_redact_preview: {e}")
+        elif title.startswith("quickdrop:clean_metadata:"):
+            parts = title.split(":", 3)
+            if len(parts) >= 3:
+                try:
+                    import urllib.parse
+                    target_file = urllib.parse.unquote(parts[2])
+                    self._bridge.clean_metadata(target_file)
+                except Exception as e:
+                    print(f"[QuickDrop] Error parsing quickdrop:clean_metadata: {e}")
+        elif title.startswith("quickdrop:extract_video_metadata:"):
+            parts = title.split(":", 3)
+            if len(parts) >= 3:
+                try:
+                    import urllib.parse
+                    target_file = urllib.parse.unquote(parts[2])
+                    self._bridge.extract_video_metadata(target_file)
+                except Exception as e:
+                    print(f"[QuickDrop] Error parsing quickdrop:extract_video_metadata: {e}")
 
     def _handle_action_click(self, action_name: str, target_state: bool | None = None) -> None:
         """Execute click-triggered actions without requiring file drop."""
